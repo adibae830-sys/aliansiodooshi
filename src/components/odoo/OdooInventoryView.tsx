@@ -60,6 +60,9 @@ import {
 } from './OdooStep6DeliveryPanel';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 import { SkeletonTable } from '../ui/Skeleton';
+import { OdooMany2One, type LookupPartnerItem } from './OdooMany2One';
+
+const INVENTORY_SUPPLIER_PARAMS = { type: 'supplier' } as const;
 
 export type InventorySubMenu =
   | 'overview'
@@ -2807,17 +2810,20 @@ export function OdooInventoryView({
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                           {t('inventory.view.convertVendorLabel')}
                         </label>
-                        <select
-                          value={convertSupplierId}
-                          onChange={(e) => setConvertSupplierId(Number(e.target.value))}
-                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                        >
-                          {supplierChoices.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
-                        </select>
+                        <OdooMany2One<LookupPartnerItem>
+                          entity="partners"
+                          source="inventory"
+                          value={convertSupplierId > 0 ? convertSupplierId : null}
+                          selectedLabel={
+                            supplierChoices.find((s) => s.id === convertSupplierId)?.name
+                          }
+                          extraParams={INVENTORY_SUPPLIER_PARAMS}
+                          placeholder={t('inventory.view.convertVendorLabel')}
+                          getLabel={(p) => p.name}
+                          getSublabel={(p) => p.city || p.partnerType || undefined}
+                          onChange={(id) => setConvertSupplierId(id ?? 0)}
+                          inputClassName="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                        />
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">

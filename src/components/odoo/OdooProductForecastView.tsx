@@ -12,6 +12,13 @@ import { ErpWorkspace, Product } from '../../types/erp';
 import { formatDate, formatIDR, formatNumber, formatQty } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { useErpActions } from '../../context/ErpActionsContext';
+import {
+  OdooMany2One,
+  type LookupLotItem,
+  type LookupPartnerItem,
+} from './OdooMany2One';
+
+const FORECAST_SUPPLIER_PARAMS = { type: 'supplier' } as const;
 
 interface OdooProductForecastViewProps {
   data: ErpWorkspace;
@@ -660,29 +667,63 @@ export function OdooProductForecastView({
             </div>
             <form onSubmit={handleSaveQty} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  {t('inventory.forecast.lotLocationLabel')}
-                </label>
-                <select
-                  value={selectedLotId}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setSelectedLotId(val);
-                    if (val !== 'new') {
-                      const found = productLots.find((l) => String(l.id) === val);
-                      if (found) setEditQty(Number(found.qtyOnHand));
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block font-semibold text-slate-700">
+                    {t('inventory.forecast.lotLocationLabel')}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectedLotId === 'new') {
+                        setSelectedLotId(productLots[0] ? String(productLots[0].id) : '');
+                      } else {
+                        setSelectedLotId('new');
+                      }
+                    }}
+                    className="text-[11px] font-semibold text-[#017E84] hover:underline"
+                  >
+                    {selectedLotId === 'new'
+                      ? t('inventory.forecast.lotLocationLabel')
+                      : t('inventory.forecast.newLotOpt')}
+                  </button>
+                </div>
+                {selectedLotId === 'new' ? (
+                  <div className="px-3 py-2 border border-dashed border-[#017E84]/50 rounded bg-teal-50/40 text-teal-800 text-[11px] font-medium">
+                    {t('inventory.forecast.newLotOpt')}
+                  </div>
+                ) : (
+                  <OdooMany2One<LookupLotItem>
+                    entity="lots"
+                    source="inventory"
+                    value={selectedLotId ? Number(selectedLotId) || null : null}
+                    selectedLabel={(() => {
+                      const found = productLots.find((l) => String(l.id) === selectedLotId);
+                      return found
+                        ? `${found.lotNumber} (${found.warehouseLocation}) — ${t('inventory.forecast.currentQty')} ${formatQty(found.qtyOnHand)} ${product.uom}`
+                        : undefined;
+                    })()}
+                    extraParams={{ productId: product.id }}
+                    placeholder={t('inventory.forecast.lotLocationLabel')}
+                    getLabel={(l) =>
+                      `${l.lotNumber} (${l.warehouseLocation}) — ${t('inventory.forecast.currentQty')} ${formatQty(l.qtyOnHand)} ${product.uom}`
                     }
-                  }}
-                  className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
-                >
-                  {productLots.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.lotNumber} ({l.warehouseLocation}) — {t('inventory.forecast.currentQty')} {formatQty(l.qtyOnHand)}{' '}
-                      {product.uom}
-                    </option>
-                  ))}
-                  <option value="new">{t('inventory.forecast.newLotOpt')}</option>
-                </select>
+                    getSublabel={(l) => (l.expiryDate ? `ED ${l.expiryDate}` : undefined)}
+                    onChange={(id, item) => {
+                      if (id) {
+                        setSelectedLotId(String(id));
+                        if (item) {
+                          setEditQty(Number(item.qtyOnHand));
+                        } else {
+                          const found = productLots.find((l) => l.id === id);
+                          if (found) setEditQty(Number(found.qtyOnHand));
+                        }
+                      } else {
+                        setSelectedLotId('');
+                      }
+                    }}
+                    inputClassName="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                  />
+                )}
               </div>
 
               {selectedLotId === 'new' && (
@@ -765,17 +806,22 @@ export function OdooProductForecastView({
             <form onSubmit={handleSaveReplenish} className="p-5 space-y-4 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">{t('inventory.forecast.vendorLabel')}</label>
-                <select
-                  value={repSupplierId}
-                  onChange={(e) => setRepSupplierId(Number(e.target.value))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
-                >
-                  {(suppliers.length > 0 ? suppliers : data.partners).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+                <OdooMany2One<LookupPartnerItem>
+                  entity="partners"
+                  source="inventory"
+                  value={repSupplierId > 0 ? repSupplierId : null}
+                  selectedLabel={
+                    (suppliers.length > 0 ? suppliers : data.partners).find(
+                      (s) => s.id === repSupplierId
+                    )?.name
+                  }
+                  extraParams={FORECAST_SUPPLIER_PARAMS}
+                  placeholder={t('inventory.forecast.vendorLabel')}
+                  getLabel={(p) => p.name}
+                  getSublabel={(p) => p.city || p.partnerType || undefined}
+                  onChange={(id) => setRepSupplierId(id ?? 0)}
+                  inputClassName="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>

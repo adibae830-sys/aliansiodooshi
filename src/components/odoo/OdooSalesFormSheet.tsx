@@ -2995,25 +2995,28 @@ export function OdooSalesFormSheet({
                           {t('sales.form.labelTemplate')}
                         </span>
                         <div className="col-span-2">
-                          <select
+                          <OdooMany2One<LookupBomItem>
+                            entity="boms"
+                            source="sales"
+                            value={templateBomId > 0 ? templateBomId : null}
+                            selectedLabel={(() => {
+                              const found = data.boms.find((b) => b.id === templateBomId);
+                              return found ? `${found.code} — ${found.dosageForm}` : undefined;
+                            })()}
                             disabled={!isEditable}
-                            value={templateBomId}
-                            onChange={(e) => {
-                              const nextId = Number(e.target.value);
+                            allowClear={isEditable}
+                            placeholder="-"
+                            getLabel={(b) => `${b.code} — ${b.dosageForm}`}
+                            getSublabel={(b) => b.productName || undefined}
+                            onChange={(id) => {
+                              const nextId = id ?? 0;
                               setTemplateBomId(nextId);
                               if (nextId > 0 && orderLines.length === 0) {
                                 addProductLine(nextId);
                               }
                             }}
-                            className="w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent text-slate-800"
-                          >
-                            <option value={0}>-</option>
-                            {data.boms.map((b) => (
-                              <option key={b.id} value={b.id}>
-                                {b.code} — {b.dosageForm}
-                              </option>
-                            ))}
-                          </select>
+                            inputClassName="w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent text-slate-800"
+                          />
                         </div>
                       </div>
 
@@ -3358,26 +3361,42 @@ export function OdooSalesFormSheet({
                         <label className="text-[11px] font-medium text-slate-600">
                           {t('sales.form.moActiveBomLabel')}
                         </label>
-                        <select
-                          value={line.bomId || ''}
-                          onChange={(e) => {
-                            const val = e.target.value ? Number(e.target.value) : null;
-                            setMoPlanLines((prev) =>
-                              prev.map((row, idx) => (idx === lIdx ? { ...row, bomId: val } : row))
-                            );
-                          }}
-                          className="px-2.5 py-1.5 border border-slate-300 rounded text-xs bg-white"
-                        >
-                          <option value="">{t('sales.form.moSelectBom')}</option>
-                          {productBoms.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.code} ({b.version || 'v1.0'}){' '}
-                              {b.isActive !== false
-                                ? t('sales.form.moBomActiveBadge')
-                                : `(${b.versionStatus || t('sales.form.moBomArchiveFallback')})`}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="min-w-[220px]">
+                          <OdooMany2One<LookupBomItem>
+                            entity="boms"
+                            source="sales"
+                            value={line.bomId || null}
+                            selectedLabel={(() => {
+                              const found = productBoms.find((b) => b.id === line.bomId);
+                              if (!found) return undefined;
+                              return `${found.code} (${found.version || 'v1.0'}) ${
+                                found.isActive !== false
+                                  ? t('sales.form.moBomActiveBadge')
+                                  : `(${found.versionStatus || t('sales.form.moBomArchiveFallback')})`
+                              }`;
+                            })()}
+                            extraParams={{ productId: line.productId }}
+                            allowClear
+                            placeholder={t('sales.form.moSelectBom')}
+                            getLabel={(b) =>
+                              `${b.code} (${b.version || 'v1.0'}) ${
+                                b.isActive !== false
+                                  ? t('sales.form.moBomActiveBadge')
+                                  : `(${b.versionStatus || t('sales.form.moBomArchiveFallback')})`
+                              }`
+                            }
+                            getSublabel={(b) => b.dosageForm || undefined}
+                            onChange={(id) => {
+                              const val = id ?? null;
+                              setMoPlanLines((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === lIdx ? { ...row, bomId: val } : row
+                                )
+                              );
+                            }}
+                            inputClassName="px-2.5 py-1.5 border border-slate-300 rounded text-xs bg-white"
+                          />
+                        </div>
                       </div>
                     </div>
 

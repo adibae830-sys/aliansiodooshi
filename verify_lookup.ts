@@ -253,17 +253,50 @@ check('lookup requires explicit allowed source & exact module permission', () =>
   assert.equal(canAccessLookup('partners', 'accounting', hasOnlyInvoicing).ok, true);
   assert.equal(canAccessLookup('boms', 'accounting', hasOnlyInvoicing).ok, false);
   assert.equal(canAccessLookup('lots', 'accounting', hasOnlyInvoicing).ok, false);
+
+  // Fase 6 Langkah 1 Inventory & Quality: strict module permission checks (no "any permission" fallback)
+  const deniedInvProduct = canAccessLookup('products', 'inventory', hasOnlySales);
+  assert.equal(deniedInvProduct.ok, false);
+  if (!deniedInvProduct.ok) assert.equal(deniedInvProduct.status, 403);
+  const deniedInvLot = canAccessLookup('lots', 'inventory', hasOnlyRepair);
+  assert.equal(deniedInvLot.ok, false);
+  if (!deniedInvLot.ok) assert.equal(deniedInvLot.status, 403);
+
+  const hasOnlyInventory = (req: { module: string; action?: string }) =>
+    req.module === 'inventory' && req.action === 'view';
+  assert.equal(canAccessLookup('products', 'inventory', hasOnlyInventory).ok, true);
+  assert.equal(canAccessLookup('partners', 'inventory', hasOnlyInventory).ok, true);
+  assert.equal(canAccessLookup('boms', 'inventory', hasOnlyInventory).ok, true);
+  assert.equal(canAccessLookup('lots', 'inventory', hasOnlyInventory).ok, true);
+
+  const deniedQualityProduct = canAccessLookup('products', 'quality', hasOnlyInventory);
+  assert.equal(deniedQualityProduct.ok, false);
+  if (!deniedQualityProduct.ok) assert.equal(deniedQualityProduct.status, 403);
+  const deniedQualityLot = canAccessLookup('lots', 'quality', hasOnlyMfg);
+  assert.equal(deniedQualityLot.ok, false);
+  if (!deniedQualityLot.ok) assert.equal(deniedQualityLot.status, 403);
+
+  const hasOnlyQuality = (req: { module: string; action?: string }) =>
+    req.module === 'quality' && req.action === 'view';
+  assert.equal(canAccessLookup('products', 'quality', hasOnlyQuality).ok, true);
+  assert.equal(canAccessLookup('boms', 'quality', hasOnlyQuality).ok, true);
+  assert.equal(canAccessLookup('lots', 'quality', hasOnlyQuality).ok, true);
+  assert.equal(canAccessLookup('partners', 'quality', hasOnlyQuality).ok, false);
 });
 
-check('products lookup returns purchaseTaxRate, deliveryLeadDays, ownership & expenseAccount; customer filter includes client; lots supports stockStatus & qcStatus', () => {
+check('products lookup returns purchaseTaxRate, deliveryLeadDays, ownership & expenseAccount; customer filter includes client; lots supports stockStatus, qcStatus, locations, excludeLocation & fefo sort', () => {
   assert.match(lookupSrc, /purchaseTaxRate:\s*products\.purchaseTaxRate/);
   assert.match(lookupSrc, /deliveryLeadDays:\s*products\.deliveryLeadDays/);
   assert.match(lookupSrc, /ownership:\s*products\.ownership/);
   assert.match(lookupSrc, /expenseAccount:\s*products\.expenseAccount/);
+  assert.match(lookupSrc, /excludeCategory/);
   assert.match(lookupSrc, /inArray\(partners\.partnerType,\s*\['supplier',\s*'both'\]\)/);
   assert.match(lookupSrc, /inArray\(partners\.partnerType,\s*\['client',\s*'customer',\s*'both'\]\)/);
   assert.match(lookupSrc, /stockStatus/);
   assert.match(lookupSrc, /qcStatus/);
+  assert.match(lookupSrc, /rawLocations/);
+  assert.match(lookupSrc, /rawExcludeLocation/);
+  assert.match(lookupSrc, /rawSort\s*===\s*'fefo'/);
 });
 
 // ---------------------------------------------------------------------------

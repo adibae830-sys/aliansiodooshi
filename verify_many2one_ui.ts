@@ -335,4 +335,96 @@ check('docs/product-picker-audit.md includes section 10 Fase 5 migration & remai
   assert.match(auditDoc, /ErpModals\.tsx/);
 });
 
+// ---------------------------------------------------------------------------
+// Fase 6 Langkah 1 — MODULE_FIELDS quick win + 17 active selects + ErpModals
+// ---------------------------------------------------------------------------
+const appSrc = read('src/App.tsx');
+const inventoryViewSrc = read('src/components/odoo/OdooInventoryView.tsx');
+const forecastViewSrc = read('src/components/odoo/OdooProductForecastView.tsx');
+const step6DeliverySrc = read('src/components/odoo/OdooStep6DeliveryPanel.tsx');
+const quarantineSrc = read('src/components/odoo/OdooWarehouseQuarantineRejectView.tsx');
+const productFormSrc = read('src/components/odoo/OdooProductFormSheet.tsx');
+const qualityViewSrc = read('src/components/odoo/OdooQualityView.tsx');
+const erpModalsSrc = read('src/components/ErpModals.tsx');
+
+check('MODULE_FIELDS.repair and MODULE_FIELDS.expenses drop migrated entity tables', () => {
+  const mfStart = appSrc.indexOf('const MODULE_FIELDS');
+  const mfEnd = appSrc.indexOf('const REFRESH_SETS', mfStart);
+  assert.ok(mfStart !== -1 && mfEnd > mfStart, 'MODULE_FIELDS must exist');
+  const mfBlock = appSrc.slice(mfStart, mfEnd);
+
+  const expMatch = mfBlock.match(/expenses:\s*\[([\s\S]*?)\]/);
+  assert.ok(expMatch, 'MODULE_FIELDS.expenses must exist');
+  assert.doesNotMatch(expMatch[1], /'partners'/);
+
+  const repMatch = mfBlock.match(/repair:\s*\[([\s\S]*?)\]/);
+  assert.ok(repMatch, 'MODULE_FIELDS.repair must exist');
+  assert.doesNotMatch(repMatch[1], /'partners'/);
+  assert.doesNotMatch(repMatch[1], /'products'/);
+  assert.doesNotMatch(repMatch[1], /'stockLots'/);
+  assert.match(repMatch[1], /'registeredUsers'/);
+});
+
+check('Fase 6 Langkah 1 files have zero remaining native entity <select> elements', () => {
+  function assertNoFase6EntitySelect(src: string, fileLabel: string) {
+    const selectRegex = /<select(?:\s|>|$)[\s\S]*?<\/select>/g;
+    let match: RegExpExecArray | null;
+    while ((match = selectRegex.exec(src)) !== null) {
+      const chunk = match[0];
+      const lineNum = src.slice(0, match.index).split(/\r?\n/).length;
+      const hasEntity =
+        /(data\.partners|data\.products|data\.boms|data\.stockLots|supplierChoices\.map\(|productLots\.map\(|availLots\.map\(|productBoms\.map\(|finishedGoods\.map\(|clients\.map\(|components\.map\(|value=\{(templateBomId|line\.bomId|convertSupplierId|selectedLotId|repSupplierId|row\.preferredLotId|row\.lotId|manualRejectProductId|manualRejectLotId|ownerPartnerId|line\.vendorId|editingQcp\.productId|newCheckForm\.productId|newCheckForm\.lotId|alertForm\.productId|alertForm\.lotId|bomProductId|bomClientId|bomSubcontractVendorId|line\.componentId|lotProdId)(\s|\|\||\?|\}))/.test(
+          chunk
+        );
+      assert.equal(
+        hasEntity,
+        false,
+        `Found remaining native entity <select> in ${fileLabel}:${lineNum}`
+      );
+    }
+  }
+
+  assertNoFase6EntitySelect(salesSrc, 'OdooSalesFormSheet.tsx');
+  assertNoFase6EntitySelect(inventoryViewSrc, 'OdooInventoryView.tsx');
+  assertNoFase6EntitySelect(forecastViewSrc, 'OdooProductForecastView.tsx');
+  assertNoFase6EntitySelect(step6DeliverySrc, 'OdooStep6DeliveryPanel.tsx');
+  assertNoFase6EntitySelect(quarantineSrc, 'OdooWarehouseQuarantineRejectView.tsx');
+  assertNoFase6EntitySelect(productFormSrc, 'OdooProductFormSheet.tsx');
+  assertNoFase6EntitySelect(qualityViewSrc, 'OdooQualityView.tsx');
+
+  // Active modals in ErpModals.tsx only (dead new_so / new_product kept untouched & marked)
+  const newBomStart = erpModalsSrc.indexOf("modal.type === 'new_bom'");
+  const newProdStart = erpModalsSrc.indexOf("modal.type === 'new_product'");
+  const addLotStart = erpModalsSrc.indexOf("modal.type === 'add_lot'");
+  const receiveCmrStart = erpModalsSrc.indexOf("modal.type === 'receive_cmr'");
+  assert.ok(newBomStart !== -1 && newProdStart > newBomStart);
+  assert.ok(addLotStart !== -1 && receiveCmrStart > addLotStart);
+  assertNoFase6EntitySelect(erpModalsSrc.slice(newBomStart, newProdStart), 'ErpModals.tsx#new_bom');
+  assertNoFase6EntitySelect(erpModalsSrc.slice(addLotStart, receiveCmrStart), 'ErpModals.tsx#add_lot');
+
+  // Dead modals preserved with cleanup markers
+  assert.match(erpModalsSrc, /TODO\(cleanup\): dead modal[\s\S]{0,120}new_so/);
+  assert.match(erpModalsSrc, /TODO\(cleanup\): dead modal[\s\S]{0,120}new_product/);
+});
+
+check('Step 6 Delivery & Quarantine preserve exact FEFO/QC/Reject filters with OdooMany2One', () => {
+  assert.match(step6DeliverySrc, /locations:\s*'WH-SHI\/FG,WH\/Finished-Goods'/);
+  assert.match(step6DeliverySrc, /stockStatus:\s*'available'/);
+  assert.match(step6DeliverySrc, /qcStatus:\s*'passed'/);
+  assert.match(step6DeliverySrc, /inStockOnly:\s*'1'/);
+  assert.match(step6DeliverySrc, /sort:\s*'fefo'/);
+  assert.match(quarantineSrc, /excludeLocation:\s*'WH-SHI\/Reject'/);
+  assert.match(quarantineSrc, /inStockOnly:\s*'1'/);
+  assert.match(qualityViewSrc, /source="quality"/);
+  assert.match(erpModalsSrc, /excludeCategory:\s*'finished_good'/);
+});
+
+check('docs/product-picker-audit.md includes section 11 Fase 6 Langkah 1 inventory', () => {
+  assert.match(auditDoc, /## 11\./);
+  assert.match(auditDoc, /MODULE_FIELDS/);
+  assert.match(auditDoc, /new_so/);
+  assert.match(auditDoc, /new_product/);
+  assert.match(auditDoc, /SalesModule/);
+});
+
 console.log(`\nALL ${passed} MANY2ONE UI CHECKS PASSED`);

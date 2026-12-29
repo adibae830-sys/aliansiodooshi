@@ -22,6 +22,7 @@ import { OdooAppKey } from './OdooAppSwitcher';
 import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 import { SkeletonTable } from '../ui/Skeleton';
+import { OdooMany2One, type LookupLotItem } from './OdooMany2One';
 
 export interface CreateDiPayload {
   salesOrderId: number;
@@ -1456,25 +1457,40 @@ export function OdooStep6DeliveryPanel({
                             />
                           </td>
                           <td className="py-2 px-3">
-                            <select
-                              value={row.preferredLotId}
-                              onChange={(e) => {
-                                const lotId = Number(e.target.value);
+                            <OdooMany2One<LookupLotItem>
+                              entity="lots"
+                              source="inventory"
+                              value={row.preferredLotId > 0 ? row.preferredLotId : null}
+                              selectedLabel={(() => {
+                                const found = productLots.find((l) => l.id === row.preferredLotId);
+                                return found
+                                  ? `${found.lotNumber} · ED ${found.expiryDate || '-'} (${formatQty(found.qtyOnHand)})`
+                                  : undefined;
+                              })()}
+                              extraParams={{
+                                productId: row.productId,
+                                locations: 'WH-SHI/FG,WH/Finished-Goods',
+                                stockStatus: 'available',
+                                qcStatus: 'passed',
+                                inStockOnly: '1',
+                                sort: 'fefo',
+                              }}
+                              allowClear
+                              placeholder={t('inventory.delivery.autoFefoOpt')}
+                              getLabel={(l) =>
+                                `${l.lotNumber} · ED ${l.expiryDate || '-'} (${formatQty(l.qtyOnHand)})`
+                              }
+                              getSublabel={(l) => l.warehouseLocation}
+                              onChange={(id) => {
+                                const lotId = id ?? 0;
                                 setDiLineDrafts((prev) =>
                                   prev.map((item, i) =>
                                     i === idx ? { ...item, preferredLotId: lotId } : item
                                   )
                                 );
                               }}
-                              className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                            >
-                              <option value={0}>{t('inventory.delivery.autoFefoOpt')}</option>
-                              {productLots.map((l) => (
-                                <option key={l.id} value={l.id}>
-                                  {l.lotNumber} · ED {l.expiryDate || '-'} ({formatQty(l.qtyOnHand)})
-                                </option>
-                              ))}
-                            </select>
+                              inputClassName="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                            />
                           </td>
                         </tr>
                       );
@@ -1629,25 +1645,40 @@ export function OdooStep6DeliveryPanel({
                               {prod?.name || `Prod #${row.productId}`}
                             </td>
                             <td className="py-2 px-3">
-                              <select
-                                value={row.lotId}
-                                onChange={(e) => {
-                                  const lotId = Number(e.target.value);
+                              <OdooMany2One<LookupLotItem>
+                                entity="lots"
+                                source="inventory"
+                                value={row.lotId > 0 ? row.lotId : null}
+                                selectedLabel={(() => {
+                                  const found = availLots.find((l) => l.id === row.lotId);
+                                  return found
+                                    ? `${found.lotNumber} · ED ${found.expiryDate || '-'} (${t('inventory.delivery.availCount', { qty: formatQty(found.qtyOnHand) })})`
+                                    : undefined;
+                                })()}
+                                extraParams={{
+                                  productId: row.productId,
+                                  locations: 'WH-SHI/FG,WH/Finished-Goods',
+                                  stockStatus: 'available',
+                                  qcStatus: 'passed',
+                                  inStockOnly: '1',
+                                  sort: 'fefo',
+                                }}
+                                allowClear
+                                placeholder={t('inventory.delivery.selectBatchOpt')}
+                                getLabel={(l) =>
+                                  `${l.lotNumber} · ED ${l.expiryDate || '-'} (${t('inventory.delivery.availCount', { qty: formatQty(l.qtyOnHand) })})`
+                                }
+                                getSublabel={(l) => l.warehouseLocation}
+                                onChange={(id) => {
+                                  const lotId = id ?? 0;
                                   setPickLineInputs((prev) =>
                                     prev.map((item, i) =>
                                       i === idx ? { ...item, lotId } : item
                                     )
                                   );
                                 }}
-                                className="w-full px-2 py-1 border border-slate-300 rounded bg-white"
-                              >
-                                <option value={0}>{t('inventory.delivery.selectBatchOpt')}</option>
-                                {availLots.map((l) => (
-                                  <option key={l.id} value={l.id}>
-                                    {l.lotNumber} · ED {l.expiryDate || '-'} ({t('inventory.delivery.availCount', { qty: formatQty(l.qtyOnHand) })})
-                                  </option>
-                                ))}
-                              </select>
+                                inputClassName="w-full px-2 py-1 border border-slate-300 rounded bg-white"
+                              />
                             </td>
                             <td className="py-2 px-3 text-right">
                               <input

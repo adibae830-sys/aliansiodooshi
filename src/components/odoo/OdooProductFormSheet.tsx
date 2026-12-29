@@ -29,6 +29,14 @@ import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductForecastView } from './OdooProductForecastView';
 import { OdooProductBomSubView } from './OdooProductBomSubView';
 import { OdooProductMovesSubView } from './OdooProductMovesSubView';
+import {
+  OdooMany2One,
+  type LookupPartnerItem,
+  type LookupProductItem,
+} from './OdooMany2One';
+
+const PRODUCT_OWNER_CLIENT_PARAMS = { type: 'customer' } as const;
+const PRODUCT_VENDOR_PARAMS = { type: 'supplier' } as const;
 
 export interface ProductFormPayload {
   sku?: string;
@@ -220,6 +228,7 @@ export function OdooProductFormSheet({
 
   // Penjualan
   const [optionalProductIds, setOptionalProductIds] = useState<number[]>([]);
+  const [optionalProductLabels, setOptionalProductLabels] = useState<Record<number, string>>({});
   const [salesNotes, setSalesNotes] = useState(selectedProduct?.salesNotes || '');
 
   // Pembelian
@@ -1388,20 +1397,23 @@ export function OdooProductFormSheet({
                           {t('inventory.productForm.ownerClient')}
                         </label>
                         <div className="col-span-2">
-                          <select
-                            value={ownerPartnerId}
-                            onChange={(e) => setOwnerPartnerId(e.target.value)}
-                            className="w-full py-1 border-b border-indigo-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
-                          >
-                            <option value="">
-                              {t('inventory.productForm.selectOwnerClient')}
-                            </option>
-                            {clients.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
+                          <OdooMany2One<LookupPartnerItem>
+                            entity="partners"
+                            source="inventory"
+                            value={ownerPartnerId ? Number(ownerPartnerId) || null : null}
+                            selectedLabel={
+                              ownerPartnerId
+                                ? clients.find((c) => String(c.id) === ownerPartnerId)?.name
+                                : undefined
+                            }
+                            extraParams={PRODUCT_OWNER_CLIENT_PARAMS}
+                            allowClear
+                            placeholder={t('inventory.productForm.selectOwnerClient')}
+                            getLabel={(p) => p.name}
+                            getSublabel={(p) => p.city || p.partnerType || undefined}
+                            onChange={(id) => setOwnerPartnerId(id ? String(id) : '')}
+                            inputClassName="w-full py-1 border-b border-indigo-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
+                          />
                         </div>
                       </div>
                     )}
@@ -1626,39 +1638,38 @@ export function OdooProductFormSheet({
                       <HelpHint text={t('inventory.productForm.optionalProductsHint')} />
                     </label>
                     <div className="col-span-2 space-y-2">
-                      <select
-                        value=""
-                        onChange={(e) => {
-                          const id = Number(e.target.value);
-                          if (id && !optionalProductIds.includes(id)) {
+                      <OdooMany2One<LookupProductItem>
+                        entity="products"
+                        source="inventory"
+                        value={null}
+                        placeholder={t('inventory.productForm.optionalProductsPlaceholder')}
+                        getLabel={(p) => `${p.name} (${formatIDR(p.salePrice)})`}
+                        getSublabel={(p) => p.sku || undefined}
+                        onChange={(id, item) => {
+                          if (!id || id === selectedProduct?.id) return;
+                          if (item) {
+                            setOptionalProductLabels((prev) => ({ ...prev, [id]: item.name }));
+                          }
+                          if (!optionalProductIds.includes(id)) {
                             setOptionalProductIds((prev) => [...prev, id]);
                           }
                         }}
-                        className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-600 focus:outline-none"
-                      >
-                        <option value="">
-                          {t('inventory.productForm.optionalProductsPlaceholder')}
-                        </option>
-                        {data.products
-                          .filter((p) => p.id !== selectedProduct?.id)
-                          .map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({formatIDR(p.salePrice)})
-                            </option>
-                          ))}
-                      </select>
+                        inputClassName="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-600 focus:outline-none"
+                      />
 
                       {optionalProductIds.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
                           {optionalProductIds.map((id) => {
-                            const prod = data.products.find((p) => p.id === id);
-                            if (!prod) return null;
+                            const prodName =
+                              optionalProductLabels[id] ||
+                              data.products.find((p) => p.id === id)?.name ||
+                              `#${id}`;
                             return (
                               <span
                                 key={id}
                                 className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] inline-flex items-center gap-1"
                               >
-                                {prod.name}
+                                {prodName}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1717,24 +1728,29 @@ export function OdooProductFormSheet({
                     <tbody className="divide-y divide-slate-100">
                       {vendorLines.map((line) => (
                         <tr key={line.id}>
-                          <td className="py-2 pr-4">
-                            <select
-                              value={line.vendorId}
-                              onChange={(e) =>
+                          <td className="py-2 pr-4 min-w-[200px]">
+                            <OdooMany2One<LookupPartnerItem>
+                              entity="partners"
+                              source="inventory"
+                              value={line.vendorId > 0 ? line.vendorId : null}
+                              selectedLabel={
+                                (vendors.length > 0 ? vendors : data.partners).find(
+                                  (v) => v.id === line.vendorId
+                                )?.name
+                              }
+                              extraParams={PRODUCT_VENDOR_PARAMS}
+                              placeholder={t('inventory.productForm.colVendor')}
+                              getLabel={(p) => p.name}
+                              getSublabel={(p) => p.city || p.partnerType || undefined}
+                              onChange={(id) =>
                                 setVendorLines((prev) =>
                                   prev.map((x) =>
-                                    x.id === line.id ? { ...x, vendorId: Number(e.target.value) } : x
+                                    x.id === line.id ? { ...x, vendorId: id ?? 0 } : x
                                   )
                                 )
                               }
-                              className="w-full py-0.5 bg-transparent border-b border-slate-200 focus:outline-none"
-                            >
-                              {(vendors.length > 0 ? vendors : data.partners).map((v) => (
-                                <option key={v.id} value={v.id}>
-                                  {v.name}
-                                </option>
-                              ))}
-                            </select>
+                              inputClassName="w-full py-0.5 bg-transparent border-b border-slate-200 focus:outline-none"
+                            />
                           </td>
                           <td className="py-2 px-3 text-right">
                             <input

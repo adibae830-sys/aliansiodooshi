@@ -26,6 +26,11 @@ import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
+import {
+  OdooMany2One,
+  type LookupLotItem,
+  type LookupProductItem,
+} from './OdooMany2One';
 
 export interface CreateGoodsReceiptPayload {
   poId: number;
@@ -1452,41 +1457,55 @@ export function OdooWarehouseQuarantineRejectView({
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">{t('inventory.quarantine.rejProductLabel')}</label>
-                <select
-                  value={manualRejectProductId}
-                  onChange={(e) => setManualRejectProductId(Number(e.target.value))}
-                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                >
-                  {data.products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      [{p.sku}] {p.name}
-                    </option>
-                  ))}
-                </select>
+                <OdooMany2One<LookupProductItem>
+                  entity="products"
+                  source="inventory"
+                  value={manualRejectProductId > 0 ? manualRejectProductId : null}
+                  selectedLabel={(() => {
+                    const p = productMap.get(manualRejectProductId);
+                    return p ? `[${p.sku}] ${p.name}` : undefined;
+                  })()}
+                  placeholder={t('inventory.quarantine.rejProductLabel')}
+                  getLabel={(p) => `[${p.sku}] ${p.name}`}
+                  getSublabel={(p) => p.uom || undefined}
+                  onChange={(id) => {
+                    const nextId = id ?? 0;
+                    setManualRejectProductId(nextId);
+                    if (nextId !== manualRejectProductId) setManualRejectLotId('');
+                  }}
+                  inputClassName="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                />
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
                   {t('inventory.quarantine.rejLotLabel')}
                 </label>
-                <select
-                  value={manualRejectLotId}
-                  onChange={(e) => setManualRejectLotId(e.target.value)}
-                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                >
-                  <option value="">{t('inventory.quarantine.rejNoLotOpt')}</option>
-                  {data.stockLots
-                    .filter(
-                      (l) =>
-                        l.productId === manualRejectProductId &&
-                        l.warehouseLocation !== 'WH-SHI/Reject' &&
-                        Number(l.qtyOnHand) > 0
-                    )
-                    .map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.lotNumber} ({l.warehouseLocation} · {formatQty(l.qtyOnHand)})
-                      </option>
-                    ))}
-                </select>
+                <OdooMany2One<LookupLotItem>
+                  entity="lots"
+                  source="inventory"
+                  value={manualRejectLotId ? Number(manualRejectLotId) || null : null}
+                  selectedLabel={(() => {
+                    if (!manualRejectLotId) return undefined;
+                    const l = lotMap.get(Number(manualRejectLotId));
+                    return l
+                      ? `${l.lotNumber} (${l.warehouseLocation} · ${formatQty(l.qtyOnHand)})`
+                      : undefined;
+                  })()}
+                  extraParams={{
+                    productId: manualRejectProductId > 0 ? manualRejectProductId : undefined,
+                    excludeLocation: 'WH-SHI/Reject',
+                    inStockOnly: '1',
+                  }}
+                  disabled={manualRejectProductId <= 0}
+                  allowClear
+                  placeholder={t('inventory.quarantine.rejNoLotOpt')}
+                  getLabel={(l) =>
+                    `${l.lotNumber} (${l.warehouseLocation} · ${formatQty(l.qtyOnHand)})`
+                  }
+                  getSublabel={(l) => (l.expiryDate ? `ED ${l.expiryDate}` : undefined)}
+                  onChange={(id) => setManualRejectLotId(id ? String(id) : '')}
+                  inputClassName="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                />
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">{t('inventory.quarantine.rejQtyLabel')}</label>

@@ -3,6 +3,15 @@ import { X, Plus, Trash2 } from 'lucide-react';
 import { ErpWorkspace } from '../types/erp';
 import { useI18n } from '../lib/i18n';
 import { translateApiError } from '../lib/apiErrors';
+import {
+  OdooMany2One,
+  type LookupPartnerItem,
+  type LookupProductItem,
+} from './odoo/OdooMany2One';
+
+const BOM_FINISHED_GOOD_PARAMS = { type: 'finished_good' } as const;
+const BOM_CLIENT_PARAMS = { type: 'customer' } as const;
+const BOM_COMPONENT_PARAMS = { excludeCategory: 'finished_good' } as const;
 
 export type ModalKind =
   | null
@@ -232,6 +241,7 @@ export function ErpModals({
             </div>
           )}
 
+          {/* TODO(cleanup): dead modal — tidak ada pemicu new_so di src/, ditandai untuk dihapus nanti */}
           {modal.type === 'new_so' && (
             <form
               onSubmit={(e) => {
@@ -437,17 +447,18 @@ export function ErpModals({
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Produk Jadi</label>
-                  <select
-                    value={bomProductId}
-                    onChange={(e) => setBomProductId(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
-                  >
-                    {finishedGoods.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                  <OdooMany2One<LookupProductItem>
+                    entity="products"
+                    source="manufacturing"
+                    value={bomProductId > 0 ? bomProductId : null}
+                    selectedLabel={finishedGoods.find((p) => p.id === bomProductId)?.name}
+                    extraParams={BOM_FINISHED_GOOD_PARAMS}
+                    placeholder="Pilih Produk Jadi..."
+                    getLabel={(p) => p.name}
+                    getSublabel={(p) => p.sku || undefined}
+                    onChange={(id) => setBomProductId(id ?? 0)}
+                    inputClassName="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
+                  />
                 </div>
               </div>
 
@@ -495,18 +506,23 @@ export function ErpModals({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Klien Pemilik</label>
-                  <select
-                    value={bomClientId}
-                    onChange={(e) => setBomClientId(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
-                  >
-                    <option value="">Formula Umum</option>
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  <OdooMany2One<LookupPartnerItem>
+                    entity="partners"
+                    source="manufacturing"
+                    value={bomClientId ? Number(bomClientId) || null : null}
+                    selectedLabel={
+                      bomClientId
+                        ? clients.find((c) => String(c.id) === bomClientId)?.name
+                        : undefined
+                    }
+                    extraParams={BOM_CLIENT_PARAMS}
+                    allowClear
+                    placeholder="Formula Umum"
+                    getLabel={(p) => p.name}
+                    getSublabel={(p) => p.city || p.partnerType || undefined}
+                    onChange={(id) => setBomClientId(id ? String(id) : '')}
+                    inputClassName="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
+                  />
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Status BPOM</label>
@@ -542,18 +558,22 @@ export function ErpModals({
                     <label className="block font-medium text-slate-700 mb-1">
                       Vendor Subkontrak
                     </label>
-                    <select
-                      value={bomSubcontractVendorId}
-                      onChange={(e) => setBomSubcontractVendorId(e.target.value)}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
-                    >
-                      <option value="">— Pilih Vendor —</option>
-                      {data.partners.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                    <OdooMany2One<LookupPartnerItem>
+                      entity="partners"
+                      source="manufacturing"
+                      value={bomSubcontractVendorId ? Number(bomSubcontractVendorId) || null : null}
+                      selectedLabel={
+                        bomSubcontractVendorId
+                          ? data.partners.find((p) => String(p.id) === bomSubcontractVendorId)?.name
+                          : undefined
+                      }
+                      allowClear
+                      placeholder="— Pilih Vendor —"
+                      getLabel={(p) => p.name}
+                      getSublabel={(p) => p.city || p.partnerType || undefined}
+                      onChange={(id) => setBomSubcontractVendorId(id ? String(id) : '')}
+                      inputClassName="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
+                    />
                   </div>
                 ) : (
                   <div>
@@ -610,30 +630,38 @@ export function ErpModals({
                 <div className="space-y-2">
                   {bomLines.map((line, idx) => (
                     <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                      <select
-                        value={line.componentId}
-                        onChange={(e) => {
-                          const compId = Number(e.target.value);
-                          const comp = components.find((c) => c.id === compId);
-                          const updated = [...bomLines];
-                          updated[idx] = {
-                            ...updated[idx],
-                            componentId: compId,
-                            supplySource:
-                              comp?.ownership === 'client_consigned'
-                                ? 'client_provided'
-                                : 'trading_owned',
-                          };
-                          setBomLines(updated);
-                        }}
-                        className="col-span-4 px-2 py-1.5 border border-slate-200 rounded bg-white"
-                      >
-                        {components.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} ({c.uom})
-                          </option>
-                        ))}
-                      </select>
+                      <div className="col-span-4 min-w-0">
+                        <OdooMany2One<LookupProductItem>
+                          entity="products"
+                          source="manufacturing"
+                          value={line.componentId > 0 ? line.componentId : null}
+                          selectedLabel={(() => {
+                            const found = components.find((c) => c.id === line.componentId);
+                            return found ? `${found.name} (${found.uom})` : undefined;
+                          })()}
+                          extraParams={BOM_COMPONENT_PARAMS}
+                          placeholder="Pilih Komponen..."
+                          getLabel={(p) => `${p.name} (${p.uom})`}
+                          getSublabel={(p) => p.sku || undefined}
+                          onChange={(id, item) => {
+                            const compId = id ?? 0;
+                            const ownership =
+                              item?.ownership ??
+                              components.find((c) => c.id === compId)?.ownership;
+                            const updated = [...bomLines];
+                            updated[idx] = {
+                              ...updated[idx],
+                              componentId: compId,
+                              supplySource:
+                                ownership === 'client_consigned'
+                                  ? 'client_provided'
+                                  : 'trading_owned',
+                            };
+                            setBomLines(updated);
+                          }}
+                          inputClassName="w-full px-2 py-1.5 border border-slate-200 rounded bg-white"
+                        />
+                      </div>
 
                       <select
                         value={line.supplySource}
@@ -808,6 +836,7 @@ export function ErpModals({
             </form>
           )}
 
+          {/* TODO(cleanup): dead modal — tidak ada pemicu new_product di src/, ditandai untuk dihapus nanti */}
           {modal.type === 'new_product' && (
             <form
               onSubmit={(e) => {
@@ -1006,18 +1035,28 @@ export function ErpModals({
             >
               <div>
                 <label className="block font-medium text-slate-700 mb-1">Produk / Bahan</label>
-                <select
-                  value={lotProdId}
-                  onChange={(e) => setLotProdId(Number(e.target.value))}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
-                >
-                  {data.products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.sku} — {p.name} (
-                      {p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Pabrik'})
-                    </option>
-                  ))}
-                </select>
+                <OdooMany2One<LookupProductItem>
+                  entity="products"
+                  source="inventory"
+                  value={lotProdId > 0 ? lotProdId : null}
+                  selectedLabel={(() => {
+                    const p = data.products.find((item) => item.id === lotProdId);
+                    return p
+                      ? `${p.sku} — ${p.name} (${
+                          p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Pabrik'
+                        })`
+                      : undefined;
+                  })()}
+                  placeholder="Pilih Produk / Bahan..."
+                  getLabel={(p) =>
+                    `${p.sku} — ${p.name} (${
+                      p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Pabrik'
+                    })`
+                  }
+                  getSublabel={(p) => p.uom || undefined}
+                  onChange={(id) => setLotProdId(id ?? 0)}
+                  inputClassName="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
+                />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>

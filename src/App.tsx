@@ -728,11 +728,10 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'accounts',
     'journals',
     'taxConfigurations',
-    'partners',
     'workspaceMembers',
     'registeredUsers',
   ],
-  repair: ['partners', 'products', 'stockLots', 'registeredUsers'],
+  repair: ['registeredUsers'],
   contacts: ['partners'],
   settings: [
     'registeredUsers',

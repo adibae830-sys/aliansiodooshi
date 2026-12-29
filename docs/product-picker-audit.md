@@ -534,4 +534,48 @@ Seluruh `<select>` entitas **Product / Partner / Lot / BoM** di modul **Repair**
 
 ---
 
-*Langkah 1–2 serta Fase 3–5 (Sales Order Lines & Customer, Purchase, Repair, MO/BoM/Picking/MfgOps, Expenses, Accounting) selesai. Menunggu konfirmasi sebelum lanjut ke **Fase 6 (Inventory / Product Master / Quality / ErpModals)**.*
+## 11. Fase 6 Langkah 1 — Quick Win `MODULE_FIELDS` & Migrasi 17 `<select>` Aktif + `ErpModals`
+
+### 11A. Quick Win `MODULE_FIELDS` (`src/App.tsx:727-735`)
+- `MODULE_FIELDS.expenses`: `'partners'` dihapus (kini `['accounts', 'journals', 'taxConfigurations', 'workspaceMembers', 'registeredUsers']`). `OdooExpenseFormSheet` sudah menggunakan `<OdooMany2One entity="partners" source="expenses">` dengan hidrasi `?ids=`.
+- `MODULE_FIELDS.repair`: `'partners'`, `'products'`, `'stockLots'` dihapus (kini `['registeredUsers']`). Seluruh modul Repair sudah menggunakan `/api/lookup/*?source=repair` dan `/api/repair/lookups`.
+
+### 11B. Perluasan Filter Aman pada `src/server/lookup.ts`
+Tanpa fallback "izin apa saja" (`requireAnyPermission` tetap nol):
+- `GET /api/lookup/products`: dukungan `excludeCategory` (allow-list: `finished_good | raw_material | packaging`) untuk komponen BoM di `ErpModals.tsx#new_bom`.
+- `GET /api/lookup/lots`: dukungan `locations` (daftar koma maks 10 lokasi), `excludeLocation` (mis. `WH-SHI/Reject`), dan `sort=fefo` (`expiry_date ASC NULLS LAST, id ASC`) untuk menjaga alokasi FG/FEFO pada Delivery Order Step 6.
+
+### 11C. Daftar 17 `<select>` Aktif yang Dimigrasikan ke `<OdooMany2One>`
+| File:Baris (Sebelum) | Entitas / Field | Source Lookup | Filter / Catatan Perilaku |
+| :--- | :--- | :--- | :--- |
+| `OdooSalesFormSheet.tsx:3032` | BoM (`templateBomId`) | `sales` | `allowClear`, auto-tambah baris pertama bila `orderLines` kosong |
+| `OdooSalesFormSheet.tsx:3395` | BoM (`line.bomId` MO Plan) | `sales` | `extraParams={{ productId: line.productId }}` |
+| `OdooInventoryView.tsx:2810` | Partner (`convertSupplierId`) | `inventory` | `type: 'supplier'` |
+| `OdooProductForecastView.tsx:666` | Lot (`selectedLotId`) | `inventory` | `productId: product.id`, toggle eksplisit ke mode `+ Lot Baru` (`'new'`) |
+| `OdooProductForecastView.tsx:768` | Partner (`repSupplierId`) | `inventory` | `type: 'supplier'` |
+| `OdooStep6DeliveryPanel.tsx:1459` | Lot (`row.preferredLotId`) | `inventory` | `locations=WH-SHI/FG,WH/Finished-Goods`, `stockStatus=available`, `qcStatus=passed`, `inStockOnly=1`, `sort=fefo` |
+| `OdooStep6DeliveryPanel.tsx:1632` | Lot (`row.lotId` pick aktual) | `inventory` | Filter FG/FEFO/QC identik dengan `fgReadyLots` |
+| `OdooWarehouseQuarantineRejectView.tsx:1455` | Product (`manualRejectProductId`) | `inventory` | Reset `manualRejectLotId` saat produk berubah |
+| `OdooWarehouseQuarantineRejectView.tsx:1471` | Lot (`manualRejectLotId`) | `inventory` | `productId`, `excludeLocation=WH-SHI/Reject`, `inStockOnly=1` |
+| `OdooProductFormSheet.tsx:1391` | Partner (`ownerPartnerId`) | `inventory` | `type: 'customer'`, `allowClear` |
+| `OdooProductFormSheet.tsx:1629` | Product (Optional Products) | `inventory` | Cache label lokal `optionalProductLabels` agar chip tetap tampil walau di luar `data.products` |
+| `OdooProductFormSheet.tsx:1721` | Partner (`line.vendorId`) | `inventory` | `type: 'supplier'` |
+| `OdooQualityView.tsx:904` | Product (`editingQcp.productId`) | `quality` | `allowClear` |
+| `OdooQualityView.tsx:1550` | Product (`newCheckForm.productId`) | `quality` | Strict `quality:view` |
+| `OdooQualityView.tsx:1570` | Lot (`newCheckForm.lotId`) | `quality` | `allowClear` |
+| `OdooQualityView.tsx:2061` | Product (`alertForm.productId`) | `quality` | Strict `quality:view` |
+| `OdooQualityView.tsx:2082` | Lot (`alertForm.lotId`) | `quality` | `allowClear`, tombol karantina lot tetap aktif |
+
+### 11D. Audit & Migrasi `src/components/ErpModals.tsx`
+- **Modal aktif yang dimigrasikan (5 picker entitas)**:
+  - `new_bom` (dipicu `src/App.tsx:3328`, `source="manufacturing"`): `bomProductId` (`type: 'finished_good'`), `bomClientId` (`type: 'customer'`), `bomSubcontractVendorId`, `line.componentId` (`excludeCategory: 'finished_good'`, auto-set `supplySource` dari `item.ownership`).
+  - `add_lot` (dipicu `src/App.tsx:4204`, `source="inventory"`): `lotProdId`.
+  - `receive_cmr` (dipicu `src/App.tsx:4205, 4871`) & `new_partner` (dipicu `src/App.tsx:3003, 3791, 4874, 5322, 5362`): terverifikasi **0** `<select>` entitas (hanya input teks/tanggal & enum tipe mitra).
+- **Modal mati (tidak dimigrasikan, tidak dihapus, ditandai `TODO(cleanup)`)**:
+  - `new_so` (`:256 soClientId`, `:272 soBomId`) — **0 pemicu** di seluruh `src/`.
+  - `new_product` (`:906 prodOwnerId`) — **0 pemicu** di seluruh `src/`.
+
+### 11E. Status File Legacy `*Module.tsx`
+Terverifikasi via pencarian impor di seluruh `src/`: `SalesModule`, `ProcurementModule`, `ManufacturingModule`, `BomModule`, `InventoryModule`, `AccountingModule`, dan `PartnersModule` **tidak diimpor di mana pun**. Sesuai keputusan pemilik, file-file tersebut tidak dimigrasikan dan tidak dihapus pada fase ini.
+
+*Fase 6 Langkah 1 selesai. Menunggu konfirmasi pemilik sebelum lanjut ke **Fase 6 Langkah 2** (`GET /api/workspace?mode=shell` di balik `WORKSPACE_LITE_MODE`, `scripts/seed-staging.ts`, `scripts/bench-workspace.ts`, `docs/staging-guide.md`).*

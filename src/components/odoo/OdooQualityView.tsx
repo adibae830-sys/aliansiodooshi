@@ -41,6 +41,11 @@ import { SkeletonTable } from '../ui/Skeleton';
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
+import {
+  OdooMany2One,
+  type LookupLotItem,
+  type LookupProductItem,
+} from './OdooMany2One';
 
 export type QualitySubMenu =
   | 'overview'
@@ -901,23 +906,27 @@ export function OdooQualityView({
 
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">{t('quality.common.product')}</label>
-                      <select
-                        value={editingQcp.productId ?? ''}
-                        onChange={(e) =>
+                      <OdooMany2One<LookupProductItem>
+                        entity="products"
+                        source="quality"
+                        value={editingQcp.productId ?? null}
+                        selectedLabel={(() => {
+                          if (!editingQcp.productId) return undefined;
+                          const p = productMap.get(editingQcp.productId);
+                          return p ? `[${p.sku}] ${p.name}` : undefined;
+                        })()}
+                        allowClear
+                        placeholder={t('quality.qcp.allProductsOpt')}
+                        getLabel={(p) => `[${p.sku}] ${p.name}`}
+                        getSublabel={(p) => p.uom || undefined}
+                        onChange={(id) =>
                           setEditingQcp({
                             ...editingQcp,
-                            productId: e.target.value ? Number(e.target.value) : null,
+                            productId: id ?? null,
                           })
                         }
-                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
-                      >
-                        <option value="">{t('quality.qcp.allProductsOpt')}</option>
-                        {data.products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            [{p.sku}] {p.name}
-                          </option>
-                        ))}
-                      </select>
+                        inputClassName="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      />
                     </div>
 
                     <div>
@@ -1547,40 +1556,59 @@ export function OdooQualityView({
 
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">{t('quality.common.product')}</label>
-                      <select
-                        required
-                        value={newCheckForm.productId}
-                        onChange={(e) =>
-                          setNewCheckForm({ ...newCheckForm, productId: e.target.value })
+                      <OdooMany2One<LookupProductItem>
+                        entity="products"
+                        source="quality"
+                        value={newCheckForm.productId ? Number(newCheckForm.productId) || null : null}
+                        selectedLabel={(() => {
+                          if (!newCheckForm.productId) return undefined;
+                          const p = productMap.get(Number(newCheckForm.productId));
+                          return p ? `[${p.sku}] ${p.name}` : undefined;
+                        })()}
+                        placeholder={t('quality.common.product')}
+                        getLabel={(p) => `[${p.sku}] ${p.name}`}
+                        getSublabel={(p) => p.uom || undefined}
+                        onChange={(id) =>
+                          setNewCheckForm({
+                            ...newCheckForm,
+                            productId: id ? String(id) : '',
+                          })
                         }
-                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
-                      >
-                        {data.products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            [{p.sku}] {p.name}
-                          </option>
-                        ))}
-                      </select>
+                        inputClassName="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      />
                     </div>
 
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
                         {t('quality.checks.createLotOpt')}
                       </label>
-                      <select
-                        value={newCheckForm.lotId}
-                        onChange={(e) =>
-                          setNewCheckForm({ ...newCheckForm, lotId: e.target.value })
+                      <OdooMany2One<LookupLotItem>
+                        entity="lots"
+                        source="quality"
+                        value={newCheckForm.lotId ? Number(newCheckForm.lotId) || null : null}
+                        selectedLabel={(() => {
+                          if (!newCheckForm.lotId) return undefined;
+                          const l = data.stockLots.find(
+                            (item) => item.id === Number(newCheckForm.lotId)
+                          );
+                          return l
+                            ? `${l.lotNumber} (${productMap.get(l.productId)?.name || ''})`
+                            : undefined;
+                        })()}
+                        allowClear
+                        placeholder={t('quality.checks.notSelected')}
+                        getLabel={(l) =>
+                          `${l.lotNumber} (${productMap.get(l.productId)?.name || l.warehouseLocation})`
                         }
-                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
-                      >
-                        <option value="">{t('quality.checks.notSelected')}</option>
-                        {data.stockLots.map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.lotNumber} ({productMap.get(l.productId)?.name || ''})
-                          </option>
-                        ))}
-                      </select>
+                        getSublabel={(l) => l.warehouseLocation}
+                        onChange={(id) =>
+                          setNewCheckForm({
+                            ...newCheckForm,
+                            lotId: id ? String(id) : '',
+                          })
+                        }
+                        inputClassName="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      />
                     </div>
 
                     <div>
@@ -2058,20 +2086,22 @@ export function OdooQualityView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">{t('quality.common.product')}</label>
-                      <select
-                        required
-                        value={alertForm.productId}
-                        onChange={(e) =>
-                          setAlertForm({ ...alertForm, productId: Number(e.target.value) })
+                      <OdooMany2One<LookupProductItem>
+                        entity="products"
+                        source="quality"
+                        value={alertForm.productId > 0 ? alertForm.productId : null}
+                        selectedLabel={(() => {
+                          const p = productMap.get(alertForm.productId);
+                          return p ? `[${p.sku}] ${p.name}` : undefined;
+                        })()}
+                        placeholder={t('quality.common.product')}
+                        getLabel={(p) => `[${p.sku}] ${p.name}`}
+                        getSublabel={(p) => p.uom || undefined}
+                        onChange={(id) =>
+                          setAlertForm({ ...alertForm, productId: id ?? 0 })
                         }
-                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
-                      >
-                        {data.products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            [{p.sku}] {p.name}
-                          </option>
-                        ))}
-                      </select>
+                        inputClassName="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      />
                     </div>
 
                     <div>
@@ -2079,23 +2109,33 @@ export function OdooQualityView({
                         {t('quality.alerts.fieldLot')}
                       </label>
                       <div className="flex gap-2">
-                        <select
-                          value={alertForm.lotId ?? ''}
-                          onChange={(e) =>
-                            setAlertForm({
-                              ...alertForm,
-                              lotId: e.target.value ? Number(e.target.value) : null,
-                            })
-                          }
-                          className="flex-1 px-3 py-2 border border-slate-300 rounded bg-white"
-                        >
-                          <option value="">{t('quality.alerts.noLot')}</option>
-                          {data.stockLots.map((l) => (
-                            <option key={l.id} value={l.id}>
-                              {l.lotNumber} ({productMap.get(l.productId)?.name || ''})
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex-1 min-w-0">
+                          <OdooMany2One<LookupLotItem>
+                            entity="lots"
+                            source="quality"
+                            value={alertForm.lotId ?? null}
+                            selectedLabel={(() => {
+                              if (!alertForm.lotId) return undefined;
+                              const l = data.stockLots.find((item) => item.id === alertForm.lotId);
+                              return l
+                                ? `${l.lotNumber} (${productMap.get(l.productId)?.name || ''})`
+                                : undefined;
+                            })()}
+                            allowClear
+                            placeholder={t('quality.alerts.noLot')}
+                            getLabel={(l) =>
+                              `${l.lotNumber} (${productMap.get(l.productId)?.name || l.warehouseLocation})`
+                            }
+                            getSublabel={(l) => l.warehouseLocation}
+                            onChange={(id) =>
+                              setAlertForm({
+                                ...alertForm,
+                                lotId: id ?? null,
+                              })
+                            }
+                            inputClassName="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                          />
+                        </div>
                         {alertForm.lotId && (
                           <button
                             type="button"

@@ -1,5 +1,5 @@
 import express, { Response, NextFunction } from 'express';
-import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { boms, partners, products, stockLots } from '../db/schema.ts';
 import {
@@ -410,6 +410,17 @@ export function createLookupRouter() {
         const typeCond = buildProductTypeCondition(params.type);
         if (typeCond) conditions.push(typeCond);
 
+        const rawExcludeCategory =
+          typeof req.query.excludeCategory === 'string'
+            ? req.query.excludeCategory.trim().toLowerCase()
+            : '';
+        if (
+          rawExcludeCategory &&
+          ['finished_good', 'raw_material', 'packaging'].includes(rawExcludeCategory)
+        ) {
+          conditions.push(ne(products.category, rawExcludeCategory));
+        }
+
         if (params.ids.length > 0) {
           conditions.push(inArray(products.id, params.ids));
         } else if (params.q.length >= 1) {
@@ -765,6 +776,25 @@ export function createLookupRouter() {
         if (params.location) {
           conditions.push(eq(stockLots.warehouseLocation, params.location));
         }
+        const rawLocations =
+          typeof req.query.locations === 'string' ? req.query.locations.trim() : '';
+        if (rawLocations) {
+          const locList = rawLocations
+            .split(',')
+            .map((s) => s.trim().slice(0, 100))
+            .filter(Boolean)
+            .slice(0, 10);
+          if (locList.length > 0) {
+            conditions.push(inArray(stockLots.warehouseLocation, locList));
+          }
+        }
+        const rawExcludeLocation =
+          typeof req.query.excludeLocation === 'string'
+            ? req.query.excludeLocation.trim().slice(0, 100)
+            : '';
+        if (rawExcludeLocation) {
+          conditions.push(ne(stockLots.warehouseLocation, rawExcludeLocation));
+        }
         if (params.inStockOnly) {
           conditions.push(sql`${stockLots.qtyOnHand}::numeric > 0`);
         }
@@ -810,6 +840,8 @@ export function createLookupRouter() {
           qtyReserved: stockLots.qtyReserved,
         };
 
+        const rawSort =
+          typeof req.query.sort === 'string' ? req.query.sort.trim().toLowerCase() : '';
         let orderByExprs: SQL[];
         if (params.ids.length === 0 && params.q.length >= 1) {
           const qLower = params.q.toLowerCase();
@@ -820,9 +852,12 @@ export function createLookupRouter() {
               WHEN lower(${stockLots.lotNumber}) LIKE ${prefixLower} ESCAPE '\\' THEN 1
               ELSE 2
             END ASC`,
-            asc(stockLots.lotNumber),
-            asc(stockLots.id),
+            ...(rawSort === 'fefo'
+              ? [sql`${stockLots.expiryDate} ASC NULLS LAST`, asc(stockLots.id)]
+              : [asc(stockLots.lotNumber), asc(stockLots.id)]),
           ];
+        } else if (rawSort === 'fefo') {
+          orderByExprs = [sql`${stockLots.expiryDate} ASC NULLS LAST`, asc(stockLots.id)];
         } else {
           orderByExprs = [desc(stockLots.id), asc(stockLots.lotNumber)];
         }
