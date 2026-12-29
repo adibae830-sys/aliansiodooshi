@@ -19,6 +19,11 @@ import { formatIDR, formatQty } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { useErpActions } from '../../context/ErpActionsContext';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
+import {
+  OdooMany2One,
+  type LookupPartnerItem,
+  type LookupProductItem,
+} from './OdooMany2One';
 
 interface OdooProductBomSubViewProps {
   data: ErpWorkspace;
@@ -350,18 +355,21 @@ export function OdooProductBomSubView({
                   <div className="grid grid-cols-3 items-center gap-2">
                     <label className="font-semibold text-slate-800">{t('manufacturing.bom.product')}</label>
                     <div className="col-span-2 flex items-center gap-1.5">
-                      <select
-                        disabled={isReadonly}
-                        value={bomProductId}
-                        onChange={(e) => setBomProductId(Number(e.target.value))}
-                        className="w-full py-1 border-b border-[#017E84]/60 bg-transparent font-medium text-slate-900 focus:outline-none"
-                      >
-                        {data.products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="w-full">
+                        <OdooMany2One<LookupProductItem>
+                          entity="products"
+                          source="manufacturing"
+                          value={bomProductId || null}
+                          selectedLabel={productMap.get(bomProductId)?.name || ''}
+                          disabled={isReadonly}
+                          onChange={(id) => {
+                            if (id) setBomProductId(id);
+                          }}
+                          getLabel={(p) => p.name}
+                          getSublabel={(p) => `${p.sku} · ${p.uom}`}
+                          inputClassName="w-full py-1 border-b border-[#017E84]/60 bg-transparent font-medium text-slate-900 focus:outline-none text-xs"
+                        />
+                      </div>
                       <button
                         type="button"
                         onClick={onBackToProduct}
@@ -479,19 +487,23 @@ export function OdooProductBomSubView({
                                 {isReadonly ? (
                                   <span className="font-medium text-slate-900">{comp?.name}</span>
                                 ) : (
-                                  <select
-                                    value={line.componentId}
-                                    onChange={(e) => {
-                                      const cid = Number(e.target.value);
-                                      const c = productMap.get(cid);
+                                  <OdooMany2One<LookupProductItem>
+                                    entity="products"
+                                    source="manufacturing"
+                                    value={line.componentId || null}
+                                    selectedLabel={comp ? `${comp.name} (${comp.uom})` : ''}
+                                    onChange={(cid, item) => {
+                                      const nextId = cid ?? 0;
+                                      const c = nextId ? productMap.get(nextId) : undefined;
+                                      const ownership = item?.ownership ?? c?.ownership;
                                       setLines((prev) =>
                                         prev.map((x) =>
                                           x.id === line.id
                                             ? {
                                                 ...x,
-                                                componentId: cid,
+                                                componentId: nextId,
                                                 supplySource:
-                                                  c?.ownership === 'client_consigned'
+                                                  ownership === 'client_consigned'
                                                     ? 'client_provided'
                                                     : 'factory_stock',
                                               }
@@ -499,14 +511,10 @@ export function OdooProductBomSubView({
                                         )
                                       );
                                     }}
-                                    className="w-full py-0.5 bg-transparent border-b border-slate-200 focus:outline-none"
-                                  >
-                                    {data.products.map((p) => (
-                                      <option key={p.id} value={p.id}>
-                                        {p.name} ({p.uom})
-                                      </option>
-                                    ))}
-                                  </select>
+                                    getLabel={(p) => `${p.name} (${p.uom})`}
+                                    getSublabel={(p) => p.sku}
+                                    inputClassName="w-full py-0.5 bg-transparent border-b border-slate-200 focus:outline-none text-xs"
+                                  />
                                 )}
                               </td>
                               <td className="py-2 px-3">
@@ -651,19 +659,23 @@ export function OdooProductBomSubView({
                     <div className="space-y-3">
                       <div className="grid grid-cols-3 items-center gap-2">
                         <label className="font-semibold text-slate-700">{t('manufacturing.bom.ownerClient')}</label>
-                        <select
-                          disabled={isReadonly}
-                          value={clientId}
-                          onChange={(e) => setClientId(e.target.value)}
-                          className="col-span-2 py-1 border-b border-slate-200 bg-transparent focus:outline-none"
-                        >
-                          <option value="">{t('manufacturing.bom.generalFormula')}</option>
-                          {clients.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="col-span-2">
+                          <OdooMany2One<LookupPartnerItem>
+                            entity="partners"
+                            source="manufacturing"
+                            value={clientId ? Number(clientId) : null}
+                            selectedLabel={
+                              clientId ? partnerMap.get(Number(clientId))?.name || '' : ''
+                            }
+                            disabled={isReadonly}
+                            allowClear
+                            placeholder={t('manufacturing.bom.generalFormula')}
+                            onChange={(id) => setClientId(id ? String(id) : '')}
+                            getLabel={(p) => p.name}
+                            getSublabel={(p) => p.city || p.partnerType}
+                            inputClassName="w-full py-1 border-b border-slate-200 bg-transparent focus:outline-none text-xs"
+                          />
+                        </div>
                       </div>
                       <div className="grid grid-cols-3 items-center gap-2">
                         <label className="font-semibold text-slate-700">{t('manufacturing.bom.maklonFeePerUnit')}</label>

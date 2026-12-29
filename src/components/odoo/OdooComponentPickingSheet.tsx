@@ -12,6 +12,7 @@ import {
 import { ComponentPickingRequest, ErpWorkspace } from '../../types/erp';
 import { formatDate, formatQty, getStateLabel, PICKING_STATUS_LABEL } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
+import { OdooMany2One, type LookupLotItem } from './OdooMany2One';
 
 export interface OdooComponentPickingSheetProps {
   data: ErpWorkspace;
@@ -552,30 +553,33 @@ export function OdooComponentPickingSheet({
                           </span>
                         </td>
                         <td className="py-2.5 px-3">
-                          {canWarehousePick && candidateLots.length > 0 ? (
-                            <select
-                              value={assignedLotId}
-                              onChange={(e) =>
-                                setLotIdByLine((prev) => ({
-                                  ...prev,
-                                  [line.id]: Number(e.target.value),
-                                }))
-                              }
-                              className="max-w-[230px] px-2 py-1 border border-slate-300 rounded font-mono text-[11px] bg-white text-slate-900"
-                            >
-                              {!candidateLots.some((cl) => cl.id === assignedLotId) &&
-                                (line.lotNumber || assignedLot?.lotNumber) && (
-                                  <option value={assignedLotId}>
-                                    {line.lotNumber || assignedLot?.lotNumber}
-                                  </option>
-                                )}
-                              {candidateLots.map((cl) => (
-                                <option key={cl.id} value={cl.id}>
-                                  {cl.lotNumber} ({t('inventory.picking.onHandLabel')}: {formatQty(cl.qtyOnHand)}
-                                  {cl.expiryDate ? `, ED ${cl.expiryDate}` : ''})
-                                </option>
-                              ))}
-                            </select>
+                          {canWarehousePick ? (
+                            <div className="min-w-[180px] max-w-[230px]">
+                              <OdooMany2One<LookupLotItem>
+                                entity="lots"
+                                source="manufacturing"
+                                value={assignedLotId || null}
+                                selectedLabel={line.lotNumber || assignedLot?.lotNumber || ''}
+                                allowClear
+                                extraParams={{
+                                  productId: effectiveCompId,
+                                  inStockOnly: '1',
+                                  stockStatus: 'available',
+                                  qcStatus: 'passed',
+                                }}
+                                onChange={(id) =>
+                                  setLotIdByLine((prev) => ({
+                                    ...prev,
+                                    [line.id]: id ?? 0,
+                                  }))
+                                }
+                                getLabel={(l) =>
+                                  `${l.lotNumber} (${t('inventory.picking.onHandLabel')}: ${formatQty(l.qtyOnHand)}${l.expiryDate ? `, ED ${l.expiryDate}` : ''})`
+                                }
+                                getSublabel={(l) => l.warehouseLocation || undefined}
+                                inputClassName="w-full px-2 py-1 border border-slate-300 rounded font-mono text-[11px] bg-white text-slate-900"
+                              />
+                            </div>
                           ) : (
                             <span className="font-mono text-[11px] text-slate-700">
                               {line.lotNumber || assignedLot?.lotNumber || '—'}

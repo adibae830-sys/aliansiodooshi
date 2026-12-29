@@ -31183,6 +31183,7 @@ function createLookupRouter() {
           canPurchase: products.canPurchase,
           defaultSalesTaxId: products.defaultSalesTaxId,
           createsRepairOrder: products.createsRepairOrder,
+          ownership: products.ownership,
           isFavorite: products.isFavorite
         };
         let orderByExprs;
@@ -31438,6 +31439,16 @@ function createLookupRouter() {
         }
         if (params.inStockOnly) {
           conditions.push(import_drizzle_orm15.sql`${stockLots.qtyOnHand}::numeric > 0`);
+        }
+        const rawStockStatus = typeof req.query.stockStatus === "string" ? req.query.stockStatus.trim().toLowerCase() : "";
+        if (rawStockStatus && ["quarantine", "available", "reserved", "conditional_sort", "rejected"].includes(
+          rawStockStatus
+        )) {
+          conditions.push((0, import_drizzle_orm15.eq)(stockLots.stockStatus, rawStockStatus));
+        }
+        const rawQcStatus = typeof req.query.qcStatus === "string" ? req.query.qcStatus.trim().toLowerCase() : "";
+        if (rawQcStatus && ["pending", "passed", "failed", "conditional", "quarantine"].includes(rawQcStatus)) {
+          conditions.push((0, import_drizzle_orm15.eq)(stockLots.qcStatus, rawQcStatus));
         }
         if (params.ids.length > 0) {
           conditions.push((0, import_drizzle_orm15.inArray)(stockLots.id, params.ids));

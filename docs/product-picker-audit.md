@@ -427,4 +427,53 @@ Seluruh `<select>` entitas **Product / Partner (vendor)** di komponen Purchase &
 
 ---
 
-*Langkah 1 (migrasi `030`, `/api/lookup/*`, perbaikan isolasi `/api/repair/lookups`, `verify_lookup.ts`), Langkah 2 (`<OdooMany2One>` + Sales Order Lines), dan Fase 3 (modul Purchase + Quick PO Receipts) selesai. Menunggu konfirmasi sebelum lanjut ke **Repair / MO / Expenses / Customer**.*
+## 9. Hasil Migrasi Fase 4 — Modul Repair (`source="repair"`) & Manufaktur/MO/BoM (`source="manufacturing"`)
+
+Seluruh `<select>` entitas **Product / Partner / Lot / BoM** di modul **Repair** dan **Manufaktur (MO/BoM/Picking/MfgOps)** telah diganti dengan `<OdooMany2One>` memakai `/api/lookup/*` dengan izin ketat per modul (`repair:view` untuk `source="repair"` dan `manufacturing:view` untuk `source="manufacturing"`, tanpa fallback "izin apa saja").
+
+### 9A. Modul Repair (`source="repair"`) — `<select>` yang Dimigrasi
+| File:Baris (sebelum migrasi) | Field | Entitas & Filter Lookup | Catatan Perilaku |
+| :--- | :--- | :--- | :--- |
+| `src/components/odoo/repair/OdooRepairFormSheet.tsx:982` | Product to Repair (`productId`) | `products` (`source="repair"`) | Auto-isi UoM & reset lot saat produk berubah; fallback item lookup |
+| `src/components/odoo/repair/OdooRepairFormSheet.tsx:1031` | Lot/Serial (`lotId`) | `lots` (`source="repair"`, `productId`, `allowClear`) | Auto-isi `lotNumber` & `expiryDate` dari respons lookup |
+| `src/components/odoo/repair/OdooRepairFormSheet.tsx:1050` | Customer (`partnerId`) | `partners` (`source="repair"`, `type="all"`, `allowClear`) | Auto-isi `deliveryAddress` & `invoiceAddress` dari fallback lookup |
+| `src/components/odoo/repair/OdooRepairFormSheet.tsx:1422` | Parts Product (`line.productId`) | `products` (`source="repair"`) | Auto-isi UoM, harga, pajak & reset lot; baris baru mulai `productId: 0` (tanpa ketergantungan `lookups.products[0]`) |
+| `src/components/odoo/repair/OdooRepairFormSheet.tsx:1476` | Parts Lot/Serial (`line.lotId`) | `lots` (`source="repair"`, `productId: line.productId`, `allowClear`) | Auto-isi `lotNumber` & `expiryDate` per baris Parts |
+| `src/components/odoo/repair/OdooRepairFormSheet.tsx:1649` | Operations Product (`op.productId`) | `products` (`source="repair"`) | Auto-isi UoM, harga, pajak; baris baru mulai `productId: 0` (tanpa ketergantungan `lookups.products[0]`) |
+
+### 9B. Modul Manufaktur / MO / BoM (`source="manufacturing"`) — `<select>` yang Dimigrasi
+| File:Baris (sebelum migrasi) | Field | Entitas & Filter Lookup | Catatan Perilaku |
+| :--- | :--- | :--- | :--- |
+| `src/components/odoo/ManufacturingOrderDetailView.tsx:4458` | Add Component Line (`addLineCompId`) | `products` (`source="manufacturing"`) | Menambah baris komponen ke MO |
+| `src/components/odoo/ManufacturingSubViews.tsx:1549` | New MO BoM (`selectedBom`) | `boms` (`source="manufacturing"`) | Hidrasi `?ids=` + auto-isi informasi BoM |
+| `src/components/odoo/ManufacturingSubViews.tsx:1570` | New MO Client (`clientId`) | `partners` (`source="manufacturing"`) | Hidrasi `?ids=` |
+| `src/components/odoo/OdooManufacturingView.tsx:2203` | Bulk Replace Old Component (`bulkFromId`) | `products` (`source="manufacturing"`) | Hidrasi `?ids=` |
+| `src/components/odoo/OdooManufacturingView.tsx:2219` | Bulk Replace New Component (`bulkToId`) | `products` (`source="manufacturing"`) | Hidrasi `?ids=` |
+| `src/components/odoo/OdooManufacturingView.tsx:2624` | Subcontract Vendor (`selectedBom.subcontractVendorId`) | `partners` (`source="manufacturing"`, `type="supplier"`, `allowClear`) | Tetap hormati `disabled={busyId === ...}` |
+| `src/components/odoo/OdooManufacturingView.tsx:3367` | By-Product (`row.productId`) | `products` (`source="manufacturing"`) | Hidrasi `?ids=` |
+| `src/components/odoo/OdooProductBomSubView.tsx:353` | BoM Product (`bomProductId`) | `products` (`source="manufacturing"`) | Tetap hormati `disabled={isReadonly}` |
+| `src/components/odoo/OdooProductBomSubView.tsx:482` | BoM Component (`line.componentId`) | `products` (`source="manufacturing"`) | Auto-set `supplySource` memakai field `ownership` dari `/api/lookup/products` |
+| `src/components/odoo/OdooProductBomSubView.tsx:654` | BoM Owner Client (`clientId`) | `partners` (`source="manufacturing"`, `allowClear`) | Tetap hormati `disabled={isReadonly}` |
+| `src/components/odoo/OdooComponentPickingSheet.tsx:556` | Component Picking Lot (`assignedLotId`) | `lots` (`source="manufacturing"`, `productId`, `inStockOnly="1"`, `stockStatus="available"`, `qcStatus="passed"`, `allowClear`) | Mendukung filter `stockStatus` & `qcStatus` baru di `/api/lookup/lots`; tetap dijaga `canWarehousePick` |
+| `src/components/odoo/OdooInventoryMfgOpsView.tsx:905` | Unbuild Finished Product (`unbuildProductId`) | `products` (`source="manufacturing"`, `allowClear`) | Reset `unbuildLotId` saat produk berubah |
+| `src/components/odoo/OdooInventoryMfgOpsView.tsx:925` | Unbuild Lot (`unbuildLotId`) | `lots` (`source="manufacturing"`, `inStockOnly="1"`, opsional `productId`, `allowClear`) | Filter otomatis mengikuti `unbuildProductId` |
+| `src/components/odoo/OdooInventoryMfgOpsView.tsx:1651` | New MO Modal BoM (`newMoBomId`) | `boms` (`source="manufacturing"`) | Fallback `newMoBomItem` memastikan MO dapat dibuat walau BoM di luar payload `/api/workspace` |
+| `src/components/odoo/OdooInventoryMfgOpsView.tsx:1671` | New MO Modal Client (`newMoClientId`) | `partners` (`source="manufacturing"`) | Hidrasi `?ids=` |
+
+### 9C. Perubahan Endpoint Lookup Pendukung
+- `src/server/lookup.ts`:
+  - `GET /api/lookup/products`: menambahkan kolom `ownership` untuk auto-set `supplySource` di BoM (`client_consigned` → `client_provided`).
+  - `GET /api/lookup/lots`: mendukung filter opsional `stockStatus` (`quarantine | available | reserved | conditional_sort | rejected`) dan `qcStatus` (`pending | passed | failed | conditional | quarantine`).
+
+### 9D. `<select>` yang Sengaja Dibiarkan
+- **Repair (`OdooRepairFormSheet.tsx`)**: `:1103` `sourceCustomerDoId`, `:1146` `priority`, `:1162` `responsibleUserId`, `:1217` `invoiceMethod`, `:1264` `pricelistId` (data master kecil), `:1408` `lineType`, `:1557` `line.taxId`, `:1719` `op.taxId`. (`OdooRepairView.tsx`: 0 `<select>` entitas.)
+- **Manufaktur / MO / BoM**:
+  - `ManufacturingOrderDetailView.tsx:5260` `retComponentId` (hanya memuat `moMoves` pada 1 MO aktif, bukan seluruh tabel `data.products`).
+  - `OdooComponentPickingSheet.tsx:517` `effectiveCompId` (`altChoices` — daftar kecil substitusi BoM 2–3 item per baris).
+  - `OdooManufacturingView.tsx:2569` `consumption`, `:2602` `bomType`, `:3126` `workcenterId`.
+  - `OdooProductBomSubView.tsx:520` `supplySource`, `:623` `dosageForm`, `:638` `bpomStatus`.
+  - `OdooInventoryMfgOpsView.tsx:881` `unbuildMoId` (pemilih MO selesai, bukan 4 entitas lookup).
+
+---
+
+*Langkah 1 (migrasi `030`, `/api/lookup/*`, perbaikan isolasi `/api/repair/lookups`, `verify_lookup.ts`), Langkah 2 (`<OdooMany2One>` + Sales Order Lines), Fase 3 (modul Purchase + Quick PO Receipts), dan Fase 4 (modul Repair + MO/BoM/Picking/MfgOps) selesai. Menunggu konfirmasi sebelum lanjut ke **Expenses / Customer / Accounting / Inventory**.*

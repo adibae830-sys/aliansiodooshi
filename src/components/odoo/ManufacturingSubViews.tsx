@@ -38,6 +38,11 @@ import {
 import { translate, useI18n } from '../../lib/i18n';
 import { useErpActions } from '../../context/ErpActionsContext';
 import { OdooAppKey } from './OdooAppSwitcher';
+import {
+  OdooMany2One,
+  type LookupBomItem,
+  type LookupPartnerItem,
+} from './OdooMany2One';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
 
@@ -1546,38 +1551,49 @@ export function NewManufacturingOrderModal({
                 <label className="block font-medium text-slate-700 mb-1">
                   {t('manufacturing.sub.newMoBomLabel')}
                 </label>
-                <select
-                  value={selectedBom?.id || ''}
-                  onChange={(e) => setBomId(Number(e.target.value))}
-                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                >
-                  {selectableBoms.map((b) => {
-                    const p = productMap.get(b.productId);
-                    return (
-                      <option key={b.id} value={b.id}>
-                        [{b.code}] {p?.sku ? `${p.sku} • ` : ''}
-                        {p?.name || t('manufacturing.sub.productFallback', { id: b.productId })}
-                      </option>
-                    );
-                  })}
-                </select>
+                <div className="px-2.5 py-0.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                  <OdooMany2One<LookupBomItem>
+                    entity="boms"
+                    source="manufacturing"
+                    value={selectedBom?.id || null}
+                    selectedLabel={
+                      selectedBom
+                        ? (() => {
+                            const p = productMap.get(selectedBom.productId);
+                            return `[${selectedBom.code}] ${p?.sku ? `${p.sku} • ` : ''}${p?.name || t('manufacturing.sub.productFallback', { id: selectedBom.productId })}`;
+                          })()
+                        : ''
+                    }
+                    placeholder={t('manufacturing.sub.newMoBomLabel')}
+                    modalTitle={t('manufacturing.sub.newMoBomLabel')}
+                    getLabel={(b) =>
+                      `[${b.code}] ${b.productSku ? `${b.productSku} • ` : ''}${b.productName}`
+                    }
+                    getSublabel={(b) => `${b.version || 'v1.0'} · ${b.uom}`}
+                    onChange={(nextId) => setBomId(nextId || 0)}
+                  />
+                </div>
               </div>
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
                   {t('manufacturing.sub.newMoClientLabel')}
                 </label>
-                <select
-                  value={clientId || ''}
-                  onChange={(e) => setClientId(Number(e.target.value))}
-                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                >
-                  {partnerList.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="px-2.5 py-0.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                  <OdooMany2One<LookupPartnerItem>
+                    entity="partners"
+                    source="manufacturing"
+                    value={clientId || null}
+                    selectedLabel={
+                      partnerList.find((p) => p.id === clientId)?.name || ''
+                    }
+                    placeholder={t('manufacturing.sub.newMoClientLabel')}
+                    modalTitle={t('manufacturing.sub.newMoClientLabel')}
+                    getLabel={(p) => p.name}
+                    getSublabel={(p) => p.city || p.email || undefined}
+                    onChange={(nextId) => setClientId(nextId || 0)}
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

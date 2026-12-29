@@ -31,6 +31,13 @@ import { SkeletonTable } from '../ui/Skeleton';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
+import {
+  OdooMany2One,
+  type LookupBomItem,
+  type LookupLotItem,
+  type LookupPartnerItem,
+  type LookupProductItem,
+} from './OdooMany2One';
 
 interface OdooInventoryMfgOpsViewProps {
   data: ErpWorkspace;
@@ -214,6 +221,13 @@ export function OdooInventoryMfgOpsView({
   const [unbuildQty, setUnbuildQty] = useState<string>('1');
   const [unbuildReason, setUnbuildReason] = useState<string>('');
   const [showUnbuildForm, setShowUnbuildForm] = useState(false);
+  const unbuildLotParams = useMemo(
+    () => ({
+      inStockOnly: '1',
+      ...(unbuildProductId ? { productId: Number(unbuildProductId) } : {}),
+    }),
+    [unbuildProductId]
+  );
 
   const [customFields, setCustomFields] = useState<string[]>(() => {
     try {
@@ -299,6 +313,7 @@ export function OdooInventoryMfgOpsView({
   );
   const [newMoClientId, setNewMoClientId] = useState<number>(clients[0]?.id || data.partners[0]?.id || 0);
   const [newMoBomId, setNewMoBomId] = useState<number>(data.boms[0]?.id || 0);
+  const [newMoBomItem, setNewMoBomItem] = useState<LookupBomItem | null>(null);
   const [newMoQty, setNewMoQty] = useState<number>(100);
   const [newMoDate, setNewMoDate] = useState<string>(isoOffsetDays(7));
   const [newMoNotes, setNewMoNotes] = useState('');
@@ -657,20 +672,27 @@ export function OdooInventoryMfgOpsView({
     return 'bg-slate-100 text-slate-700';
   };
 
-  const selectedBomObj = data.boms.find((b) => b.id === newMoBomId) || data.boms[0];
-  const selectedBomProduct = selectedBomObj ? productMap.get(selectedBomObj.productId) : null;
+  const selectedBomObj = data.boms.find((b) => b.id === newMoBomId) || (newMoBomItem ? null : data.boms[0]);
+  const selectedBomProductId = selectedBomObj?.productId ?? newMoBomItem?.productId ?? null;
+  const selectedBomProduct = selectedBomProductId ? productMap.get(selectedBomProductId) : null;
 
   const handleCreateNewMo = async () => {
-    if (!actions?.createManufacturingOrder || !selectedBomObj || !newMoClientId) return;
+    const resolvedBomId = selectedBomObj?.id ?? newMoBomItem?.id ?? 0;
+    const resolvedProductId = selectedBomObj?.productId ?? newMoBomItem?.productId ?? 0;
+    if (!actions?.createManufacturingOrder || !resolvedBomId || !resolvedProductId || !newMoClientId) return;
     setSubmittingMo(true);
     try {
       await actions.createManufacturingOrder({
         clientId: newMoClientId,
-        productId: selectedBomObj.productId,
-        bomId: selectedBomObj.id,
+        productId: resolvedProductId,
+        bomId: resolvedBomId,
         qtyOrdered: Math.max(1, newMoQty),
         unitPrice:
-          selectedBomProduct?.salePrice || selectedBomObj.maklonFeePerUnit || 10000,
+          selectedBomProduct?.salePrice ||
+          newMoBomItem?.salePrice ||
+          selectedBomObj?.maklonFeePerUnit ||
+          newMoBomItem?.maklonFeePerUnit ||
+          10000,
         dpPercent: data.appSettings?.defaultDpPercent ?? 50,
         commitmentDate: newMoDate,
         notes: newMoNotes.trim() || undefined,
@@ -902,44 +924,47 @@ export function OdooInventoryMfgOpsView({
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     {t('inventory.mfgOps.unbuildFgLabel')}
                   </label>
-                  <select
-                    value={unbuildProductId}
-                    onChange={(e) => setUnbuildProductId(e.target.value)}
-                    required={!unbuildMoId}
-                    className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
-                  >
-                    <option value="">{t('inventory.mfgOps.unbuildSelectProduct')}</option>
-                    {data.products
-                      .filter((p) => p.category === 'finished_good' || data.boms.some((b) => b.productId === p.id))
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                  </select>
+                  <OdooMany2One<LookupProductItem>
+                    entity="products"
+                    source="manufacturing"
+                    value={unbuildProductId ? Number(unbuildProductId) : null}
+                    selectedLabel={
+                      unbuildProductId
+                        ? productMap.get(Number(unbuildProductId))?.name || ''
+                        : ''
+                    }
+                    allowClear
+                    placeholder={t('inventory.mfgOps.unbuildSelectProduct')}
+                    onChange={(id) => {
+                      setUnbuildProductId(id ? String(id) : '');
+                      setUnbuildLotId('');
+                    }}
+                    getLabel={(p) => p.name}
+                    getSublabel={(p) => `${p.sku} · ${p.uom}`}
+                    inputClassName="w-full px-2 py-1.5 border border-slate-300 rounded bg-white text-xs"
+                  />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     {t('inventory.mfgOps.unbuildLotLabel')}
                   </label>
-                  <select
-                    value={unbuildLotId}
-                    onChange={(e) => setUnbuildLotId(e.target.value)}
-                    className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
-                  >
-                    <option value="">{t('inventory.mfgOps.unbuildAutoLot')}</option>
-                    {data.stockLots
-                      .filter(
-                        (l) =>
-                          Number(l.qtyOnHand) > 0 &&
-                          (!unbuildProductId || l.productId === Number(unbuildProductId))
-                      )
-                      .map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.lotNumber} ({formatQty(l.qtyOnHand)})
-                        </option>
-                      ))}
-                  </select>
+                  <OdooMany2One<LookupLotItem>
+                    entity="lots"
+                    source="manufacturing"
+                    value={unbuildLotId ? Number(unbuildLotId) : null}
+                    selectedLabel={(() => {
+                      if (!unbuildLotId) return '';
+                      const lot = data.stockLots.find((l) => l.id === Number(unbuildLotId));
+                      return lot ? `${lot.lotNumber} (${formatQty(lot.qtyOnHand)})` : '';
+                    })()}
+                    allowClear
+                    extraParams={unbuildLotParams}
+                    placeholder={t('inventory.mfgOps.unbuildAutoLot')}
+                    onChange={(id) => setUnbuildLotId(id ? String(id) : '')}
+                    getLabel={(l) => `${l.lotNumber} (${formatQty(l.qtyOnHand)})`}
+                    getSublabel={(l) => l.warehouseLocation || undefined}
+                    inputClassName="w-full px-2 py-1.5 border border-slate-300 rounded bg-white text-xs font-mono"
+                  />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1648,43 +1673,51 @@ export function OdooInventoryMfgOpsView({
                     <label className="block font-medium text-slate-700 mb-1">
                       {t('inventory.mfgOps.bomSelectLabel')}
                     </label>
-                    <select
-                      value={newMoBomId}
-                      onChange={(e) => setNewMoBomId(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                    >
-                      {data.boms.map((b) => {
+                    <OdooMany2One<LookupBomItem>
+                      entity="boms"
+                      source="manufacturing"
+                      value={newMoBomId || null}
+                      selectedItem={newMoBomItem}
+                      selectedLabel={(() => {
+                        const b = bomMap.get(newMoBomId);
+                        if (!b) return '';
                         const prod = productMap.get(b.productId);
-                        return (
-                          <option key={b.id} value={b.id}>
-                            [{b.code}] {prod?.name || t('inventory.quarantine.productFallback', { id: b.productId })}
-                          </option>
-                        );
-                      })}
-                    </select>
+                        return `[${b.code}] ${prod?.name || t('inventory.quarantine.productFallback', { id: b.productId })}`;
+                      })()}
+                      onChange={(id, item) => {
+                        setNewMoBomId(id ?? 0);
+                        setNewMoBomItem(item);
+                      }}
+                      getLabel={(b) => `[${b.code}] ${b.productName || t('inventory.quarantine.productFallback', { id: b.productId })}`}
+                      getSublabel={(b) => b.productSku || undefined}
+                      inputClassName="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-xs"
+                    />
                   </div>
 
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
                       {t('inventory.mfgOps.clientLabel')}
                     </label>
-                    <select
-                      value={newMoClientId}
-                      onChange={(e) => setNewMoClientId(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                    >
-                      {data.partners.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                    <OdooMany2One<LookupPartnerItem>
+                      entity="partners"
+                      source="manufacturing"
+                      value={newMoClientId || null}
+                      selectedLabel={
+                        newMoClientId ? partnerMap.get(newMoClientId)?.name || '' : ''
+                      }
+                      onChange={(id) => setNewMoClientId(id ?? 0)}
+                      getLabel={(p) => p.name}
+                      getSublabel={(p) => p.city || p.partnerType}
+                      inputClassName="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-xs"
+                    />
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
-                        {t('inventory.mfgOps.qtyProdLabel', { uom: selectedBomProduct?.uom || 'Unit' })}
+                        {t('inventory.mfgOps.qtyProdLabel', {
+                          uom: selectedBomProduct?.uom || newMoBomItem?.uom || 'Unit',
+                        })}
                       </label>
                       <input
                         type="number"

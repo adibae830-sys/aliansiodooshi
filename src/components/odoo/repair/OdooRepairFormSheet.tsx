@@ -25,6 +25,12 @@ import { formatDate, formatIDR, formatQty } from '../../../lib/format';
 import { useI18n } from '../../../lib/i18n';
 import { OdooRepairChatter } from './OdooRepairChatter';
 import {
+  OdooMany2One,
+  type LookupLotItem,
+  type LookupPartnerItem,
+  type LookupProductItem,
+} from '../OdooMany2One';
+import {
   type RepairInvoiceMethod,
   type RepairLineType,
   type RepairLookupsPayload,
@@ -43,6 +49,8 @@ import {
   getRepairStateLabelKey,
   normalizeRepairUiState,
 } from './repairTypes';
+
+const REPAIR_PARTNER_PARAMS = { type: 'all' } as const;
 
 export interface RepairFormSavePayload {
   description: string | null;
@@ -432,30 +440,43 @@ export function OdooRepairFormSheet({
       (detail?.stockMoves?.length ?? 0) === 0
   );
 
-  const handlePartnerChange = (nextPartnerId: string) => {
+  const handlePartnerChange = (
+    nextPartnerId: string,
+    lookupPartner?: LookupPartnerItem | null
+  ) => {
     setPartnerId(nextPartnerId);
     const partner = lookups.partners.find((p) => String(p.id) === nextPartnerId);
-    if (partner?.address) {
-      if (!deliveryAddress.trim()) setDeliveryAddress(partner.address);
-      if (!invoiceAddress.trim()) setInvoiceAddress(partner.address);
+    const addr = lookupPartner?.address ?? partner?.address;
+    if (addr) {
+      if (!deliveryAddress.trim()) setDeliveryAddress(addr);
+      if (!invoiceAddress.trim()) setInvoiceAddress(addr);
     }
   };
 
-  const handleMainProductChange = (nextProdId: string) => {
+  const handleMainProductChange = (
+    nextProdId: string,
+    lookupProd?: LookupProductItem | null
+  ) => {
     setProductId(nextProdId);
     setLotId('');
     setLotNumber('');
     setExpiryDate('');
     const prod = lookups.products.find((p) => String(p.id) === nextProdId);
-    if (prod?.uom) setUom(prod.uom);
+    const resolvedUom = lookupProd?.uom || prod?.uom;
+    if (resolvedUom) setUom(resolvedUom);
   };
 
-  const handleMainLotChange = (nextLotId: string) => {
+  const handleMainLotChange = (
+    nextLotId: string,
+    lookupLot?: LookupLotItem | null
+  ) => {
     setLotId(nextLotId);
     const lot = mainProductLots.find((l) => String(l.id) === nextLotId);
-    if (lot) {
-      setLotNumber(lot.lotNumber);
-      setExpiryDate(lot.expiryDate || '');
+    const resolvedLotNum = lookupLot?.lotNumber ?? lot?.lotNumber ?? '';
+    const resolvedExp = lookupLot?.expiryDate ?? lot?.expiryDate ?? '';
+    if (resolvedLotNum) {
+      setLotNumber(resolvedLotNum);
+      setExpiryDate(resolvedExp);
     } else {
       setLotNumber('');
       setExpiryDate('');
@@ -474,25 +495,24 @@ export function OdooRepairFormSheet({
   };
 
   const handleAddPartLine = () => {
-    const firstProd = lookups.products[0];
     setLines((prev) => [
       ...prev,
       {
         lineType: 'add',
-        productId: firstProd?.id ?? 0,
-        productName: firstProd?.name ?? null,
-        productSku: firstProd?.sku ?? null,
-        description: firstProd?.name ?? null,
+        productId: 0,
+        productName: null,
+        productSku: null,
+        description: null,
         lotId: null,
         lotNumber: null,
         expiryDate: null,
         qtyDemand: 1,
-        uom: firstProd?.uom || 'Unit',
+        uom: 'Unit',
         srcLocation: partsSrcLocation,
         destLocation: productDestLocation,
-        unitCost: firstProd?.unitCost ?? 0,
-        unitPrice: effectiveWarranty ? 0 : (firstProd?.salePrice ?? 0),
-        taxId: firstProd?.defaultSalesTaxId ?? null,
+        unitCost: 0,
+        unitPrice: 0,
+        taxId: null,
         notes: null,
       },
     ]);
@@ -517,19 +537,17 @@ export function OdooRepairFormSheet({
   };
 
   const handleAddOperation = () => {
-    const serviceProd =
-      lookups.products.find((p) => p.productType === 'service') ?? lookups.products[0];
     setOperations((prev) => [
       ...prev,
       {
-        productId: serviceProd?.id ?? 0,
-        productName: serviceProd?.name ?? null,
-        productSku: serviceProd?.sku ?? null,
-        description: serviceProd?.name ?? null,
+        productId: 0,
+        productName: null,
+        productSku: null,
+        description: null,
         qty: 1,
-        uom: serviceProd?.uom || 'Unit',
-        unitPrice: effectiveWarranty ? 0 : (serviceProd?.salePrice ?? 0),
-        taxId: serviceProd?.defaultSalesTaxId ?? null,
+        uom: 'Unit',
+        unitPrice: 0,
+        taxId: null,
       },
     ]);
   };
@@ -979,19 +997,28 @@ export function OdooRepairFormSheet({
                   <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
                     {t('repair.field.product')} *
                   </label>
-                  <select
-                    disabled={!isEditable}
-                    value={productId}
-                    onChange={(e) => handleMainProductChange(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
-                  >
-                    <option value="">{t('repair.ph.selectProduct')}</option>
-                    {lookups.products.map((p) => (
-                      <option key={p.id} value={String(p.id)}>
-                        [{p.sku}] {p.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="px-3 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                    <OdooMany2One<LookupProductItem>
+                      entity="products"
+                      source="repair"
+                      disabled={!isEditable}
+                      value={productId ? Number(productId) : null}
+                      selectedLabel={
+                        selectedProduct
+                          ? `[${selectedProduct.sku}] ${selectedProduct.name}`
+                          : detail?.product?.name
+                            ? `${detail.product.sku ? `[${detail.product.sku}] ` : ''}${detail.product.name}`
+                            : ''
+                      }
+                      placeholder={t('repair.ph.selectProduct')}
+                      modalTitle={t('repair.field.product')}
+                      getLabel={(p) => `[${p.sku}] ${p.name}`}
+                      getSublabel={(p) => p.uom || undefined}
+                      onChange={(nextId, item) =>
+                        handleMainProductChange(nextId ? String(nextId) : '', item)
+                      }
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -1028,38 +1055,58 @@ export function OdooRepairFormSheet({
                     {t('repair.field.lot')}
                     {selectedProduct?.requiresLot ? ' *' : ''}
                   </label>
-                  <select
-                    disabled={!isEditable || !productId}
-                    value={lotId}
-                    onChange={(e) => handleMainLotChange(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono disabled:opacity-70"
-                  >
-                    <option value="">{t('repair.ph.selectLot')}</option>
-                    {mainProductLots.map((l) => (
-                      <option key={l.id} value={String(l.id)}>
-                        {l.lotNumber} — {l.warehouseLocation} ({formatQty(getLotAvailable(l))})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="px-3 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                    <OdooMany2One<LookupLotItem>
+                      entity="lots"
+                      source="repair"
+                      allowClear
+                      disabled={!isEditable || !productId}
+                      value={lotId ? Number(lotId) : null}
+                      selectedLabel={
+                        lotNumber ||
+                        mainProductLots.find((l) => String(l.id) === lotId)?.lotNumber ||
+                        ''
+                      }
+                      extraParams={productId ? { productId: Number(productId) } : undefined}
+                      placeholder={t('repair.ph.selectLot')}
+                      modalTitle={t('repair.field.lot')}
+                      getLabel={(l) => `${l.lotNumber} — ${l.warehouseLocation}`}
+                      getSublabel={(l) =>
+                        `${formatQty(Math.max(0, Number(l.qtyOnHand) - Number(l.qtyReserved || 0)))}`
+                      }
+                      onChange={(nextId, item) =>
+                        handleMainLotChange(nextId ? String(nextId) : '', item)
+                      }
+                    />
+                  </div>
                 </div>
 
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
                     {t('repair.field.partner')}
                   </label>
-                  <select
-                    disabled={!isEditable}
-                    value={partnerId}
-                    onChange={(e) => handlePartnerChange(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
-                  >
-                    <option value="">{t('repair.ph.selectPartner')}</option>
-                    {lookups.partners.map((p) => (
-                      <option key={p.id} value={String(p.id)}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="px-3 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                    <OdooMany2One<LookupPartnerItem>
+                      entity="partners"
+                      source="repair"
+                      allowClear
+                      disabled={!isEditable}
+                      value={partnerId ? Number(partnerId) : null}
+                      selectedLabel={
+                        lookups.partners.find((p) => String(p.id) === partnerId)?.name ||
+                        detail?.partner?.name ||
+                        ''
+                      }
+                      extraParams={REPAIR_PARTNER_PARAMS}
+                      placeholder={t('repair.ph.selectPartner')}
+                      modalTitle={t('repair.field.partner')}
+                      getLabel={(p) => p.name}
+                      getSublabel={(p) => p.city || p.email || undefined}
+                      onChange={(nextId, item) =>
+                        handlePartnerChange(nextId ? String(nextId) : '', item)
+                      }
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -1419,34 +1466,46 @@ export function OdooRepairFormSheet({
                                 </select>
                               </td>
                               <td className="py-2 px-1.5 space-y-1">
-                                <select
-                                  disabled={!isEditable}
-                                  value={line.productId || ''}
-                                  onChange={(e) => {
-                                    const pid = Number(e.target.value);
-                                    const prod = lookups.products.find((p) => p.id === pid);
-                                    handleUpdateLine(idx, {
-                                      productId: pid,
-                                      productName: prod?.name ?? null,
-                                      productSku: prod?.sku ?? null,
-                                      description: prod?.name ?? null,
-                                      uom: prod?.uom || 'Unit',
-                                      lotId: null,
-                                      lotNumber: null,
-                                      unitCost: prod?.unitCost ?? 0,
-                                      unitPrice: effectiveWarranty ? 0 : (prod?.salePrice ?? 0),
-                                      taxId: prod?.defaultSalesTaxId ?? null,
-                                    });
-                                  }}
-                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                                >
-                                  <option value="">{t('repair.ph.selectProduct')}</option>
-                                  {lookups.products.map((p) => (
-                                    <option key={p.id} value={p.id}>
-                                      [{p.sku}] {p.name}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="px-1.5 py-0.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                                  <OdooMany2One<LookupProductItem>
+                                    entity="products"
+                                    source="repair"
+                                    disabled={!isEditable}
+                                    value={line.productId || null}
+                                    selectedLabel={
+                                      line.productName
+                                        ? `${line.productSku ? `[${line.productSku}] ` : ''}${line.productName}`
+                                        : ''
+                                    }
+                                    placeholder={t('repair.ph.selectProduct')}
+                                    modalTitle={t('repair.field.product')}
+                                    getLabel={(p) => `[${p.sku}] ${p.name}`}
+                                    getSublabel={(p) =>
+                                      p.uom
+                                        ? `${p.uom} · ${formatIDR(p.salePrice || 0)}`
+                                        : undefined
+                                    }
+                                    onChange={(nextId, item) => {
+                                      const pid = nextId || 0;
+                                      const prod =
+                                        item || lookups.products.find((p) => p.id === pid);
+                                      handleUpdateLine(idx, {
+                                        productId: pid,
+                                        productName: prod?.name ?? null,
+                                        productSku: prod?.sku ?? null,
+                                        description: prod?.name ?? null,
+                                        uom: prod?.uom || 'Unit',
+                                        lotId: null,
+                                        lotNumber: null,
+                                        unitCost: prod?.unitCost ?? 0,
+                                        unitPrice: effectiveWarranty
+                                          ? 0
+                                          : (prod?.salePrice ?? 0),
+                                        taxId: prod?.defaultSalesTaxId ?? null,
+                                      });
+                                    }}
+                                  />
+                                </div>
                                 {line.lineType === 'add' ? (
                                   <span
                                     className={`inline-block px-1.5 py-0.5 text-[10px] font-semibold rounded border font-mono ${
@@ -1473,27 +1532,41 @@ export function OdooRepairFormSheet({
                                 />
                               </td>
                               <td className="py-2 px-1.5">
-                                <select
-                                  disabled={!isEditable || !line.productId}
-                                  value={line.lotId ?? ''}
-                                  onChange={(e) => {
-                                    const nextLotId = e.target.value ? Number(e.target.value) : null;
-                                    const found = partLots.find((l) => l.id === nextLotId);
-                                    handleUpdateLine(idx, {
-                                      lotId: nextLotId,
-                                      lotNumber: found?.lotNumber ?? null,
-                                      expiryDate: found?.expiryDate ?? null,
-                                    });
-                                  }}
-                                  className="w-full px-1.5 py-1 font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                                >
-                                  <option value="">{t('repair.ph.autoOrManual')}</option>
-                                  {partLots.map((l) => (
-                                    <option key={l.id} value={l.id}>
-                                      {l.lotNumber} ({formatQty(getLotAvailable(l))})
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="px-1.5 py-0.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                                  <OdooMany2One<LookupLotItem>
+                                    entity="lots"
+                                    source="repair"
+                                    allowClear
+                                    disabled={!isEditable || !line.productId}
+                                    value={line.lotId ?? null}
+                                    selectedLabel={
+                                      line.lotNumber ||
+                                      partLots.find((l) => l.id === line.lotId)?.lotNumber ||
+                                      ''
+                                    }
+                                    extraParams={
+                                      line.productId
+                                        ? { productId: line.productId }
+                                        : undefined
+                                    }
+                                    placeholder={t('repair.ph.autoOrManual')}
+                                    modalTitle={t('repair.field.lot')}
+                                    getLabel={(l) =>
+                                      `${l.lotNumber} (${formatQty(Math.max(0, Number(l.qtyOnHand) - Number(l.qtyReserved || 0)))})`
+                                    }
+                                    getSublabel={(l) => l.warehouseLocation}
+                                    onChange={(nextLotId, item) => {
+                                      const found =
+                                        item ||
+                                        partLots.find((l) => l.id === nextLotId);
+                                      handleUpdateLine(idx, {
+                                        lotId: nextLotId ?? null,
+                                        lotNumber: found?.lotNumber ?? null,
+                                        expiryDate: found?.expiryDate ?? null,
+                                      });
+                                    }}
+                                  />
+                                </div>
                               </td>
                               <td className="py-2 px-1.5">
                                 <input
@@ -1646,31 +1719,43 @@ export function OdooRepairFormSheet({
                           return (
                             <tr key={op.id ?? `op-${idx}`} className="align-top">
                               <td className="py-2 px-1.5">
-                                <select
-                                  disabled={!isEditable}
-                                  value={op.productId || ''}
-                                  onChange={(e) => {
-                                    const pid = Number(e.target.value);
-                                    const prod = lookups.products.find((p) => p.id === pid);
-                                    handleUpdateOperation(idx, {
-                                      productId: pid,
-                                      productName: prod?.name ?? null,
-                                      productSku: prod?.sku ?? null,
-                                      description: prod?.name ?? null,
-                                      uom: prod?.uom || 'Unit',
-                                      unitPrice: effectiveWarranty ? 0 : (prod?.salePrice ?? 0),
-                                      taxId: prod?.defaultSalesTaxId ?? null,
-                                    });
-                                  }}
-                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                                >
-                                  <option value="">{t('repair.ph.selectProduct')}</option>
-                                  {lookups.products.map((p) => (
-                                    <option key={p.id} value={p.id}>
-                                      [{p.sku}] {p.name}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="px-1.5 py-0.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                                  <OdooMany2One<LookupProductItem>
+                                    entity="products"
+                                    source="repair"
+                                    disabled={!isEditable}
+                                    value={op.productId || null}
+                                    selectedLabel={
+                                      op.productName
+                                        ? `${op.productSku ? `[${op.productSku}] ` : ''}${op.productName}`
+                                        : ''
+                                    }
+                                    placeholder={t('repair.ph.selectProduct')}
+                                    modalTitle={t('repair.field.product')}
+                                    getLabel={(p) => `[${p.sku}] ${p.name}`}
+                                    getSublabel={(p) =>
+                                      p.uom
+                                        ? `${p.uom} · ${formatIDR(p.salePrice || 0)}`
+                                        : undefined
+                                    }
+                                    onChange={(nextId, item) => {
+                                      const pid = nextId || 0;
+                                      const prod =
+                                        item || lookups.products.find((p) => p.id === pid);
+                                      handleUpdateOperation(idx, {
+                                        productId: pid,
+                                        productName: prod?.name ?? null,
+                                        productSku: prod?.sku ?? null,
+                                        description: prod?.name ?? null,
+                                        uom: prod?.uom || 'Unit',
+                                        unitPrice: effectiveWarranty
+                                          ? 0
+                                          : (prod?.salePrice ?? 0),
+                                        taxId: prod?.defaultSalesTaxId ?? null,
+                                      });
+                                    }}
+                                  />
+                                </div>
                               </td>
                               <td className="py-2 px-1.5">
                                 <input

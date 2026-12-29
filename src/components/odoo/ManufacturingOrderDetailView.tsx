@@ -60,6 +60,7 @@ import {
 import { translate, useI18n } from '../../lib/i18n';
 import { translateApiError } from '../../lib/apiErrors';
 import { OdooAppKey } from './OdooAppSwitcher';
+import { OdooMany2One, type LookupProductItem } from './OdooMany2One';
 import { ManufacturingSubMenu } from './OdooManufacturingView';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
 import { OdooComponentPickingSheet } from './OdooComponentPickingSheet';
@@ -4455,18 +4456,28 @@ export function ManufacturingOrderDetailView({
                                   <label className="block text-[11px] text-slate-600 mb-1">
                                     {t('manufacturing.detail.compAddProduct')}
                                   </label>
-                                  <select
-                                    value={addLineCompId}
-                                    onChange={(e) => setAddLineCompId(Number(e.target.value))}
-                                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
-                                  >
-                                    {candidateAddLineProducts.map((p) => (
-                                      <option key={p.id} value={p.id}>
-                                        {p.sku ? `[${p.sku}] ` : ''}
-                                        {p.name} ({p.uom})
-                                      </option>
-                                    ))}
-                                  </select>
+                                  <div className="px-2.5 py-0.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                                    <OdooMany2One<LookupProductItem>
+                                      entity="products"
+                                      source="manufacturing"
+                                      value={addLineCompId || null}
+                                      selectedLabel={(() => {
+                                        const found = candidateAddLineProducts.find(
+                                          (p) => p.id === addLineCompId
+                                        );
+                                        return found
+                                          ? `${found.sku ? `[${found.sku}] ` : ''}${found.name} (${found.uom})`
+                                          : '';
+                                      })()}
+                                      placeholder={t('manufacturing.detail.compAddProduct')}
+                                      modalTitle={t('manufacturing.detail.compAddProduct')}
+                                      getLabel={(p) =>
+                                        `${p.sku ? `[${p.sku}] ` : ''}${p.name} (${p.uom})`
+                                      }
+                                      getSublabel={(p) => p.category || undefined}
+                                      onChange={(nextId) => setAddLineCompId(nextId || 0)}
+                                    />
+                                  </div>
                                 </div>
                                 <div className="sm:col-span-2">
                                   <label className="block text-[11px] text-slate-600 mb-1">

@@ -198,12 +198,47 @@ check('lookup requires explicit allowed source & exact module permission', () =>
   assert.equal(canAccessLookup('partners', 'purchase', hasOnlyPurchase).ok, true);
   assert.equal(canAccessLookup('boms', 'purchase', hasOnlyPurchase).ok, false);
   assert.equal(canAccessLookup('lots', 'purchase', hasOnlyPurchase).ok, false);
+
+  // Fase 4 Repair: source=repair requires repair:view strictly; allows products, partners, lots (NOT boms)
+  const deniedRepairProduct = canAccessLookup('products', 'repair', hasOnlySales);
+  assert.equal(deniedRepairProduct.ok, false);
+  if (!deniedRepairProduct.ok) assert.equal(deniedRepairProduct.status, 403);
+
+  const deniedRepairLot = canAccessLookup('lots', 'repair', hasOnlyPurchase);
+  assert.equal(deniedRepairLot.ok, false);
+  if (!deniedRepairLot.ok) assert.equal(deniedRepairLot.status, 403);
+
+  const hasOnlyRepair = (req: { module: string; action?: string }) =>
+    req.module === 'repair' && req.action === 'view';
+  assert.equal(canAccessLookup('products', 'repair', hasOnlyRepair).ok, true);
+  assert.equal(canAccessLookup('partners', 'repair', hasOnlyRepair).ok, true);
+  assert.equal(canAccessLookup('lots', 'repair', hasOnlyRepair).ok, true);
+  assert.equal(canAccessLookup('boms', 'repair', hasOnlyRepair).ok, false);
+
+  // Fase 4 Manufacturing: source=manufacturing requires manufacturing:view strictly; allows all 4 entities
+  const deniedMfgProduct = canAccessLookup('products', 'manufacturing', hasOnlyRepair);
+  assert.equal(deniedMfgProduct.ok, false);
+  if (!deniedMfgProduct.ok) assert.equal(deniedMfgProduct.status, 403);
+
+  const deniedMfgBom = canAccessLookup('boms', 'manufacturing', hasOnlySales);
+  assert.equal(deniedMfgBom.ok, false);
+  if (!deniedMfgBom.ok) assert.equal(deniedMfgBom.status, 403);
+
+  const hasOnlyMfg = (req: { module: string; action?: string }) =>
+    req.module === 'manufacturing' && req.action === 'view';
+  assert.equal(canAccessLookup('products', 'manufacturing', hasOnlyMfg).ok, true);
+  assert.equal(canAccessLookup('partners', 'manufacturing', hasOnlyMfg).ok, true);
+  assert.equal(canAccessLookup('boms', 'manufacturing', hasOnlyMfg).ok, true);
+  assert.equal(canAccessLookup('lots', 'manufacturing', hasOnlyMfg).ok, true);
 });
 
-check('products lookup returns purchaseTaxRate & deliveryLeadDays for Purchase auto-fill', () => {
+check('products lookup returns purchaseTaxRate, deliveryLeadDays & ownership; lots lookup supports stockStatus & qcStatus', () => {
   assert.match(lookupSrc, /purchaseTaxRate:\s*products\.purchaseTaxRate/);
   assert.match(lookupSrc, /deliveryLeadDays:\s*products\.deliveryLeadDays/);
+  assert.match(lookupSrc, /ownership:\s*products\.ownership/);
   assert.match(lookupSrc, /inArray\(partners\.partnerType,\s*\['supplier',\s*'both'\]\)/);
+  assert.match(lookupSrc, /stockStatus/);
+  assert.match(lookupSrc, /qcStatus/);
 });
 
 // ---------------------------------------------------------------------------

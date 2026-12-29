@@ -39,6 +39,7 @@ export interface LookupProductItem {
   canPurchase: boolean;
   defaultSalesTaxId: number | null;
   createsRepairOrder: boolean;
+  ownership?: string | null;
   isFavorite: boolean;
 }
 

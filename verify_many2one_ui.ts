@@ -189,4 +189,94 @@ check('docs/product-picker-audit.md includes section 8 Purchase migration invent
   assert.match(auditDoc, /OdooInventoryReceiptsView\.tsx:1739/);
 });
 
+// ---------------------------------------------------------------------------
+// Fase 4 — Repair & Manufacturing (MO/BoM) module checks
+// ---------------------------------------------------------------------------
+const repairFormSrc = read('src/components/odoo/repair/OdooRepairFormSheet.tsx');
+const moDetailSrc = read('src/components/odoo/ManufacturingOrderDetailView.tsx');
+const mfgSubSrc = read('src/components/odoo/ManufacturingSubViews.tsx');
+const mfgViewSrc = read('src/components/odoo/OdooManufacturingView.tsx');
+const prodBomSrc = read('src/components/odoo/OdooProductBomSubView.tsx');
+const compPickSrc = read('src/components/odoo/OdooComponentPickingSheet.tsx');
+const invMfgOpsSrc = read('src/components/odoo/OdooInventoryMfgOpsView.tsx');
+
+function assertNoEntitySelectFase4(
+  src: string,
+  fileLabel: string,
+  allowedValueRegex?: RegExp
+) {
+  const selectRegex = /<select(?:\s|>|$)[\s\S]*?<\/select>/g;
+  let match: RegExpExecArray | null;
+  while ((match = selectRegex.exec(src)) !== null) {
+    const chunk = match[0];
+    if (allowedValueRegex && allowedValueRegex.test(chunk)) {
+      continue;
+    }
+    const lineNum = src.slice(0, match.index).split(/\r?\n/).length;
+    const hasEntity =
+      /(data\.partners|data\.products|data\.boms|data\.stockLots|lookups\.products|lookups\.partners|lookups\.lots|\bclients\.map\(|\bcomponents\.map\(|value=\{(productId|lotId|partnerId|line\.productId|line\.lotId|op\.productId|addLineCompId|selectedBom|clientId|bulkFromId|bulkToId|selectedBom\.subcontractVendorId|row\.productId|bomProductId|line\.componentId|assignedLotId|unbuildProductId|unbuildLotId|newMoBomId|newMoClientId)(\s|\|\||\?|\}))/.test(
+        chunk
+      );
+    assert.equal(
+      hasEntity,
+      false,
+      `Found remaining native entity <select> in ${fileLabel}:${lineNum}`
+    );
+  }
+}
+
+check('Repair & MO/BoM files have zero native <select> for products/partners/boms/lots', () => {
+  assertNoEntitySelectFase4(repairFormSrc, 'OdooRepairFormSheet.tsx');
+  assertNoEntitySelectFase4(moDetailSrc, 'ManufacturingOrderDetailView.tsx', /value=\{retComponentId\}/);
+  assertNoEntitySelectFase4(mfgSubSrc, 'ManufacturingSubViews.tsx');
+  assertNoEntitySelectFase4(mfgViewSrc, 'OdooManufacturingView.tsx');
+  assertNoEntitySelectFase4(prodBomSrc, 'OdooProductBomSubView.tsx');
+  assertNoEntitySelectFase4(compPickSrc, 'OdooComponentPickingSheet.tsx', /value=\{effectiveCompId\}/);
+  assertNoEntitySelectFase4(invMfgOpsSrc, 'OdooInventoryMfgOpsView.tsx', /value=\{unbuildMoId\}/);
+});
+
+check('Repair form uses OdooMany2One with source="repair" and keeps pricelist as select', () => {
+  assert.match(
+    repairFormSrc,
+    /<OdooMany2One<LookupProductItem>[\s\S]{0,200}entity="products"[\s\S]{0,120}source="repair"/
+  );
+  assert.match(
+    repairFormSrc,
+    /<OdooMany2One<LookupPartnerItem>[\s\S]{0,200}entity="partners"[\s\S]{0,120}source="repair"/
+  );
+  assert.match(
+    repairFormSrc,
+    /<OdooMany2One<LookupLotItem>[\s\S]{0,200}entity="lots"[\s\S]{0,120}source="repair"/
+  );
+  assert.match(repairFormSrc, /value=\{pricelistId\}/);
+});
+
+check('MO/BoM files use OdooMany2One with source="manufacturing" and lot stock/qc filters', () => {
+  assert.match(moDetailSrc, /entity="products"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(mfgSubSrc, /entity="boms"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(mfgSubSrc, /entity="partners"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(mfgViewSrc, /entity="products"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(mfgViewSrc, /entity="partners"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(prodBomSrc, /entity="products"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(prodBomSrc, /entity="partners"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(prodBomSrc, /item\?\.ownership/);
+  assert.match(compPickSrc, /entity="lots"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(compPickSrc, /stockStatus:\s*'available'/);
+  assert.match(compPickSrc, /qcStatus:\s*'passed'/);
+  assert.match(invMfgOpsSrc, /entity="products"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(invMfgOpsSrc, /entity="lots"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(invMfgOpsSrc, /entity="boms"[\s\S]{0,120}source="manufacturing"/);
+  assert.match(invMfgOpsSrc, /entity="partners"[\s\S]{0,120}source="manufacturing"/);
+});
+
+check('docs/product-picker-audit.md includes section 9 Fase 4 Repair & MO/BoM migration inventory', () => {
+  assert.match(auditDoc, /## 9\./);
+  assert.match(auditDoc, /OdooRepairFormSheet\.tsx:982/);
+  assert.match(auditDoc, /OdooRepairFormSheet\.tsx:1422/);
+  assert.match(auditDoc, /OdooRepairFormSheet\.tsx:1649/);
+  assert.match(auditDoc, /ManufacturingOrderDetailView\.tsx:4458/);
+  assert.match(auditDoc, /OdooComponentPickingSheet\.tsx:556/);
+  assert.match(auditDoc, /OdooInventoryMfgOpsView\.tsx:1651/);
+});
+
 console.log(`\nALL ${passed} MANY2ONE UI CHECKS PASSED`);

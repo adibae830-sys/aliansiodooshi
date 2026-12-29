@@ -63,6 +63,13 @@ import {
   OdooListPage,
 } from './OdooListPage';
 import { UI_CONTRAST } from '../../lib/uiContrastTokens';
+import {
+  OdooMany2One,
+  type LookupPartnerItem,
+  type LookupProductItem,
+} from './OdooMany2One';
+
+const MFG_SUPPLIER_PARAMS = { type: 'supplier' } as const;
 
 export type ManufacturingSubMenu =
   | 'operations'
@@ -2200,33 +2207,37 @@ export function OdooManufacturingView({
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
                           {t('manufacturing.view.bulkOldComp')}
                         </label>
-                        <select
-                          value={bulkFromId}
-                          onChange={(e) => setBulkFromId(Number(e.target.value))}
-                          className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
-                        >
-                          {data.products.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              [{p.sku}] {p.name}
-                            </option>
-                          ))}
-                        </select>
+                        <OdooMany2One<LookupProductItem>
+                          entity="products"
+                          source="manufacturing"
+                          value={bulkFromId || null}
+                          selectedLabel={(() => {
+                            const p = data.products.find((item) => item.id === bulkFromId);
+                            return p ? `[${p.sku}] ${p.name}` : '';
+                          })()}
+                          onChange={(id) => setBulkFromId(id ?? 0)}
+                          getLabel={(p) => `[${p.sku}] ${p.name}`}
+                          getSublabel={(p) => p.uom}
+                          inputClassName="w-full px-2 py-1.5 border border-slate-300 rounded bg-white text-xs"
+                        />
                       </div>
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
                           {t('manufacturing.view.bulkNewComp')}
                         </label>
-                        <select
-                          value={bulkToId}
-                          onChange={(e) => setBulkToId(Number(e.target.value))}
-                          className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
-                        >
-                          {data.products.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              [{p.sku}] {p.name}
-                            </option>
-                          ))}
-                        </select>
+                        <OdooMany2One<LookupProductItem>
+                          entity="products"
+                          source="manufacturing"
+                          value={bulkToId || null}
+                          selectedLabel={(() => {
+                            const p = data.products.find((item) => item.id === bulkToId);
+                            return p ? `[${p.sku}] ${p.name}` : '';
+                          })()}
+                          onChange={(id) => setBulkToId(id ?? 0)}
+                          getLabel={(p) => `[${p.sku}] ${p.name}`}
+                          getSublabel={(p) => p.uom}
+                          inputClassName="w-full px-2 py-1.5 border border-slate-300 rounded bg-white text-xs"
+                        />
                       </div>
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
@@ -2621,27 +2632,33 @@ export function OdooManufacturingView({
                               <option value="subcontract">Subcontract</option>
                             </select>
                             {selectedBom.bomType === 'subcontract' && (
-                              <select
-                                aria-label={t('manufacturing.view.bomSubVendorAria')}
-                                value={selectedBom.subcontractVendorId || ''}
-                                disabled={busyId === `bom-type-${selectedBom.id}`}
-                                onChange={(e) =>
-                                  onUpdateBomType(selectedBom.id, {
-                                    bomType: 'subcontract',
-                                    subcontractVendorId: e.target.value
-                                      ? Number(e.target.value)
-                                      : null,
-                                  })
-                                }
-                                className="px-2 py-1 border border-slate-300 rounded bg-white text-xs text-slate-800"
-                              >
-                                <option value="">{t('manufacturing.view.bomSelectVendor')}</option>
-                                {data.partners.map((p) => (
-                                  <option key={p.id} value={p.id}>
-                                    {p.name}
-                                  </option>
-                                ))}
-                              </select>
+                              <div className="min-w-[200px]">
+                                <OdooMany2One<LookupPartnerItem>
+                                  entity="partners"
+                                  source="manufacturing"
+                                  value={selectedBom.subcontractVendorId || null}
+                                  selectedLabel={
+                                    selectedBom.subcontractVendorId
+                                      ? data.partners.find(
+                                          (p) => p.id === selectedBom.subcontractVendorId
+                                        )?.name || ''
+                                      : ''
+                                  }
+                                  disabled={busyId === `bom-type-${selectedBom.id}`}
+                                  allowClear
+                                  extraParams={MFG_SUPPLIER_PARAMS}
+                                  placeholder={t('manufacturing.view.bomSelectVendor')}
+                                  onChange={(id) =>
+                                    onUpdateBomType(selectedBom.id, {
+                                      bomType: 'subcontract',
+                                      subcontractVendorId: id ?? null,
+                                    })
+                                  }
+                                  getLabel={(p) => p.name}
+                                  getSublabel={(p) => p.city || p.partnerType}
+                                  inputClassName="w-full px-2 py-1 border border-slate-300 rounded bg-white text-xs text-slate-800"
+                                />
+                              </div>
                             )}
                           </>
                         ) : (
@@ -3364,21 +3381,25 @@ export function OdooManufacturingView({
                       <div className="mt-3 space-y-2 text-xs">
                         {bpDraft.map((row, idx) => (
                           <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                            <select
-                              value={row.productId}
-                              onChange={(e) => {
-                                const next = [...bpDraft];
-                                next[idx].productId = Number(e.target.value);
-                                setBpDraft(next);
-                              }}
-                              className="col-span-5 px-2 py-1 border border-slate-300 rounded bg-white"
-                            >
-                              {data.products.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name} ({p.uom})
-                                </option>
-                              ))}
-                            </select>
+                            <div className="col-span-5">
+                              <OdooMany2One<LookupProductItem>
+                                entity="products"
+                                source="manufacturing"
+                                value={row.productId || null}
+                                selectedLabel={(() => {
+                                  const p = data.products.find((item) => item.id === row.productId);
+                                  return p ? `${p.name} (${p.uom})` : '';
+                                })()}
+                                onChange={(id) => {
+                                  const next = [...bpDraft];
+                                  next[idx].productId = id ?? 0;
+                                  setBpDraft(next);
+                                }}
+                                getLabel={(p) => `${p.name} (${p.uom})`}
+                                getSublabel={(p) => p.sku}
+                                inputClassName="w-full px-2 py-1 border border-slate-300 rounded bg-white text-xs"
+                              />
+                            </div>
                             <input
                               type="number"
                               min="0.001"
