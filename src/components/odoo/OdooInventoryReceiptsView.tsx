@@ -16,7 +16,15 @@ import {
 import { ErpWorkspace } from '../../types/erp';
 import { formatDate, formatQty } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
+import {
+  OdooMany2One,
+  type LookupPartnerItem,
+  type LookupProductItem,
+} from './OdooMany2One';
 import { OdooAppKey } from './OdooAppSwitcher';
+
+const RECEIPT_QUICK_PO_VENDOR_PARAMS = { type: 'supplier' } as const;
+const RECEIPT_QUICK_PO_PRODUCT_PARAMS = { type: 'purchasable' } as const;
 import {
   type CustomFilterRule,
   OdooSearchBar,
@@ -374,6 +382,7 @@ export function OdooInventoryReceiptsView({
   const [newPoProductId, setNewPoProductId] = useState<number>(
     data.products.find((p) => p.ownership === 'factory')?.id || data.products[0]?.id || 0
   );
+  const [newPoProductItem, setNewPoProductItem] = useState<LookupProductItem | null>(null);
   const [newPoQty, setNewPoQty] = useState<number>(25);
 
   const [deliverModal, setDeliverModal] = useState<{
@@ -1044,7 +1053,17 @@ export function OdooInventoryReceiptsView({
     </>
   );
 
-  const selectedProductObj = productMap.get(newPoProductId) || data.products[0];
+  const selectedProductObj =
+    (newPoProductItem && newPoProductItem.id === newPoProductId
+      ? {
+          uom: newPoProductItem.uom,
+          unitCost: newPoProductItem.unitCost,
+          sku: newPoProductItem.sku,
+          name: newPoProductItem.name,
+        }
+      : undefined) ||
+    productMap.get(newPoProductId) ||
+    data.products[0];
 
   if (isDelivery && !showLegacyDeliveries) {
     return (
@@ -1719,34 +1738,49 @@ export function OdooInventoryReceiptsView({
                     <label className="block font-medium text-slate-700 mb-1">
                       {t('inventory.receipts.vendorLabel')}
                     </label>
-                    <select
-                      value={newPoSupplierId}
-                      onChange={(e) => setNewPoSupplierId(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                    >
-                      {data.partners.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="px-2.5 py-1 border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-800">
+                      <OdooMany2One<LookupPartnerItem>
+                        entity="partners"
+                        source="purchase"
+                        value={newPoSupplierId || null}
+                        selectedLabel={
+                          data.partners.find((p) => p.id === newPoSupplierId)?.name || ''
+                        }
+                        extraParams={RECEIPT_QUICK_PO_VENDOR_PARAMS}
+                        placeholder={t('inventory.receipts.vendorLabel')}
+                        modalTitle={t('inventory.receipts.vendorLabel')}
+                        getLabel={(p) => p.name}
+                        getSublabel={(p) => p.city || p.email || undefined}
+                        onChange={(nextId) => setNewPoSupplierId(nextId || 0)}
+                      />
+                    </div>
                   </div>
 
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
                       {t('inventory.receipts.productReceivedLabel')}
                     </label>
-                    <select
-                      value={newPoProductId}
-                      onChange={(e) => setNewPoProductId(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                    >
-                      {data.products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          [{p.sku}] {p.name}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="px-2.5 py-1 border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-800">
+                      <OdooMany2One<LookupProductItem>
+                        entity="products"
+                        source="purchase"
+                        value={newPoProductId || null}
+                        selectedLabel={
+                          selectedProductObj
+                            ? `[${selectedProductObj.sku}] ${selectedProductObj.name}`
+                            : ''
+                        }
+                        extraParams={RECEIPT_QUICK_PO_PRODUCT_PARAMS}
+                        placeholder={t('inventory.receipts.productReceivedLabel')}
+                        modalTitle={t('inventory.receipts.productReceivedLabel')}
+                        getLabel={(p) => `[${p.sku}] ${p.name}`}
+                        getSublabel={(p) => p.uom || undefined}
+                        onChange={(nextId, item) => {
+                          setNewPoProductId(nextId || 0);
+                          setNewPoProductItem(item);
+                        }}
+                      />
+                    </div>
                   </div>
 
                   <div>

@@ -182,6 +182,28 @@ check('lookup requires explicit allowed source & exact module permission', () =>
     req.module === 'expenses' && req.action === 'view_own';
   assert.equal(canAccessLookup('partners', 'expenses', hasOnlyExpensesOwn).ok, true);
   assert.equal(canAccessLookup('products', 'expenses', hasOnlyExpensesOwn).ok, false);
+
+  // Fase 3 Purchase: source=purchase denied for user without purchase:view, allowed with purchase:view
+  const deniedPurchasePartner = canAccessLookup('partners', 'purchase', hasOnlyExpensesOwn);
+  assert.equal(deniedPurchasePartner.ok, false);
+  if (!deniedPurchasePartner.ok) assert.equal(deniedPurchasePartner.status, 403);
+
+  const deniedPurchaseProduct = canAccessLookup('products', 'purchase', hasOnlySales);
+  assert.equal(deniedPurchaseProduct.ok, false);
+  if (!deniedPurchaseProduct.ok) assert.equal(deniedPurchaseProduct.status, 403);
+
+  const hasOnlyPurchase = (req: { module: string; action?: string }) =>
+    req.module === 'purchase' && req.action === 'view';
+  assert.equal(canAccessLookup('products', 'purchase', hasOnlyPurchase).ok, true);
+  assert.equal(canAccessLookup('partners', 'purchase', hasOnlyPurchase).ok, true);
+  assert.equal(canAccessLookup('boms', 'purchase', hasOnlyPurchase).ok, false);
+  assert.equal(canAccessLookup('lots', 'purchase', hasOnlyPurchase).ok, false);
+});
+
+check('products lookup returns purchaseTaxRate & deliveryLeadDays for Purchase auto-fill', () => {
+  assert.match(lookupSrc, /purchaseTaxRate:\s*products\.purchaseTaxRate/);
+  assert.match(lookupSrc, /deliveryLeadDays:\s*products\.deliveryLeadDays/);
+  assert.match(lookupSrc, /inArray\(partners\.partnerType,\s*\['supplier',\s*'both'\]\)/);
 });
 
 // ---------------------------------------------------------------------------

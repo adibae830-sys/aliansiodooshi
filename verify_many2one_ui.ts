@@ -124,4 +124,69 @@ check('docs/product-picker-audit.md includes expected EXPLAIN plan section', () 
   assert.match(auditDoc, /products_pkey/);
 });
 
+// ---------------------------------------------------------------------------
+// Fase 3 — Purchase module checks
+// ---------------------------------------------------------------------------
+const purchaseFormSrc = read('src/components/odoo/OdooPurchaseFormSheet.tsx');
+const purchaseViewSrc = read('src/components/odoo/OdooPurchaseView.tsx');
+const receiptsViewSrc = read('src/components/odoo/OdooInventoryReceiptsView.tsx');
+
+function assertNoEntitySelect(src: string, fileLabel: string) {
+  const lines = src.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (/<select(\s|>|$)/.test(lines[i])) {
+      const chunk = lines.slice(i, Math.min(lines.length, i + 30)).join(' ');
+      const hasEntity =
+        /(supplierOptions|supplierChoices|rowProductChoices|data\.partners|data\.products|data\.boms|data\.stockLots|value=\{(supplierId|convertSupplierId|row\.productId|newPoSupplierId|newPoProductId))/.test(
+          chunk
+        );
+      assert.equal(
+        hasEntity,
+        false,
+        `Found remaining native entity <select> in ${fileLabel}:${i + 1}`
+      );
+    }
+  }
+}
+
+check('Purchase files have zero native <select> for products/partners/boms/lots', () => {
+  assertNoEntitySelect(purchaseFormSrc, 'OdooPurchaseFormSheet.tsx');
+  assertNoEntitySelect(purchaseViewSrc, 'OdooPurchaseView.tsx');
+  assertNoEntitySelect(receiptsViewSrc, 'OdooInventoryReceiptsView.tsx');
+});
+
+check('Purchase files use OdooMany2One with source="purchase" and supplier filter', () => {
+  assert.match(
+    purchaseFormSrc,
+    /<OdooMany2One<LookupPartnerItem>[\s\S]{0,200}entity="partners"[\s\S]{0,120}source="purchase"/
+  );
+  assert.match(
+    purchaseFormSrc,
+    /<OdooMany2One<LookupProductItem>[\s\S]{0,200}entity="products"[\s\S]{0,120}source="purchase"/
+  );
+  assert.match(purchaseFormSrc, /type:\s*'supplier'/);
+  assert.match(purchaseFormSrc, /lookupProd\?\.unitCost/);
+  assert.match(
+    purchaseViewSrc,
+    /<OdooMany2One<LookupPartnerItem>[\s\S]{0,200}entity="partners"[\s\S]{0,120}source="purchase"/
+  );
+  assert.match(
+    receiptsViewSrc,
+    /<OdooMany2One<LookupPartnerItem>[\s\S]{0,200}entity="partners"[\s\S]{0,120}source="purchase"/
+  );
+  assert.match(
+    receiptsViewSrc,
+    /<OdooMany2One<LookupProductItem>[\s\S]{0,200}entity="products"[\s\S]{0,120}source="purchase"/
+  );
+});
+
+check('docs/product-picker-audit.md includes section 8 Purchase migration inventory', () => {
+  assert.match(auditDoc, /## 8\./);
+  assert.match(auditDoc, /OdooPurchaseFormSheet\.tsx:1358/);
+  assert.match(auditDoc, /OdooPurchaseFormSheet\.tsx:1629/);
+  assert.match(auditDoc, /OdooPurchaseView\.tsx:3770/);
+  assert.match(auditDoc, /OdooInventoryReceiptsView\.tsx:1722/);
+  assert.match(auditDoc, /OdooInventoryReceiptsView\.tsx:1739/);
+});
+
 console.log(`\nALL ${passed} MANY2ONE UI CHECKS PASSED`);

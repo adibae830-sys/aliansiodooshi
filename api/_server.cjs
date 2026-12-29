@@ -31176,6 +31176,8 @@ function createLookupRouter() {
           unitCost: products.unitCost,
           salePrice: products.salePrice,
           salesTaxRate: products.salesTaxRate,
+          purchaseTaxRate: products.purchaseTaxRate,
+          deliveryLeadDays: products.deliveryLeadDays,
           requiresLot: products.requiresLot,
           canSell: products.canSell,
           canPurchase: products.canPurchase,

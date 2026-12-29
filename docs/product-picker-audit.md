@@ -406,4 +406,25 @@ WHERE user_id = $1
 
 ---
 
-*Langkah 1 (migrasi `030`, `/api/lookup/*`, perbaikan isolasi `/api/repair/lookups`, `verify_lookup.ts`) dan Langkah 2 (`<OdooMany2One>` + Order Lines `OdooSalesFormSheet.tsx`, `verify_many2one_ui.ts`) mengikuti keputusan pemilik. Menunggu konfirmasi sebelum fase rollout berikutnya.*
+## 8. Hasil Migrasi Fase 3 — Modul Purchase (`source="purchase"`)
+
+Seluruh `<select>` entitas **Product / Partner (vendor)** di komponen Purchase & Quick PO Receipts telah diganti dengan `<OdooMany2One>` memakai `/api/lookup/*` dengan `source="purchase"`.
+
+### 8A. `<select>` yang Dimigrasi ke `<OdooMany2One>`
+| File:Baris (sebelum migrasi) | Field | Entitas & Filter Lookup | Catatan Perilaku |
+| :--- | :--- | :--- | :--- |
+| `src/components/odoo/OdooPurchaseFormSheet.tsx:1358` | Vendor PO / RFQ (`supplierId`) | `partners` (`source="purchase"`, `type="supplier"`, atau `type="all"` untuk PO intercompany maklon) | Read-only saat `isLocked` atau intercompany maklon non-draft; hidrasi `?ids=` |
+| `src/components/odoo/OdooPurchaseFormSheet.tsx:1629` | Order Lines Product (`row.productId`) | `products` (`source="purchase"`, `type="purchasable"`, atau `type="all"` untuk maklon) | Auto-isi `description`, `uom`, `unitCost` (fallback dari respons lookup); baris baru mulai kosong (`productId: null`) tanpa bergantung pada `data.products[0]` |
+| `src/components/odoo/OdooPurchaseView.tsx:3770` | Convert PR → PO modal Vendor (`convertSupplierId`) | `partners` (`source="purchase"`, `type="supplier"`) | Hidrasi `?ids=` |
+| `src/components/odoo/OdooInventoryReceiptsView.tsx:1722` | Quick PO modal Vendor (`newPoSupplierId`) | `partners` (`source="purchase"`, `type="supplier"`) | Hidrasi `?ids=` |
+| `src/components/odoo/OdooInventoryReceiptsView.tsx:1739` | Quick PO modal Product (`newPoProductId`) | `products` (`source="purchase"`, `type="purchasable"`) | Auto-isi `uom` & `unitCost` dari respons lookup (`newPoProductItem`) |
+
+### 8B. `<select>` Non-Entitas / Lain yang Sengaja Tidak Diubah di Fase 3
+- `OdooPurchaseFormSheet.tsx:1286` (`poScope`), `:1330` (`buyerCompanyId`), `:1448` (`sourceSalesOrderId`), `:1477` (`sourceMoId`), `:1764` (`taxRate`), `:1935` (`paymentTerm`)
+- `OdooPurchaseView.tsx:3786` (`convertBuyerCompanyId`), `:3814` (`convertState`), `:4486` (`bulkDocLang`)
+- `TradingMaklonPoQueue.tsx` & `OdooPurchaseChatter.tsx`: tidak ada `<select>` entitas.
+- `OdooAccountingView.tsx:3192, 3332` (Vendor Bill di modul Accounting): dijadwalkan di Fase 6 agar tetap dalam ruang lingkup modul Accounting.
+
+---
+
+*Langkah 1 (migrasi `030`, `/api/lookup/*`, perbaikan isolasi `/api/repair/lookups`, `verify_lookup.ts`), Langkah 2 (`<OdooMany2One>` + Sales Order Lines), dan Fase 3 (modul Purchase + Quick PO Receipts) selesai. Menunggu konfirmasi sebelum lanjut ke **Repair / MO / Expenses / Customer**.*

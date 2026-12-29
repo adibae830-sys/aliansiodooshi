@@ -27,9 +27,19 @@ import {
   PO_STATE_LABEL,
 } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
+import {
+  OdooMany2One,
+  type LookupPartnerItem,
+  type LookupProductItem,
+} from './OdooMany2One';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 import { CreatePoMessagePayload, OdooPurchaseChatter } from './OdooPurchaseChatter';
+
+const PURCHASE_VENDOR_PARAMS = { type: 'supplier' } as const;
+const PURCHASE_ALL_PARTNER_PARAMS = { type: 'all' } as const;
+const PURCHASE_PRODUCT_PARAMS = { type: 'purchasable' } as const;
+const PURCHASE_MAKLON_PRODUCT_PARAMS = { type: 'all' } as const;
 
 export interface PurchaseOrderLinePayload {
   productId: number | null;
@@ -649,7 +659,11 @@ export function OdooPurchaseFormSheet({
     }
   };
 
-  const handleLineProductChange = (key: string, newProdId: number) => {
+  const handleLineProductChange = (
+    key: string,
+    newProdId: number,
+    lookupProd?: LookupProductItem | null
+  ) => {
     const prod = productMap.get(newProdId);
     setPoLines((prev) =>
       prev.map((row) =>
@@ -657,9 +671,9 @@ export function OdooPurchaseFormSheet({
           ? {
               ...row,
               productId: newProdId || null,
-              description: prod?.name || row.description,
-              uom: prod?.uom || row.uom,
-              unitCost: prod?.unitCost ?? row.unitCost,
+              description: prod?.name || lookupProd?.name || row.description,
+              uom: prod?.uom || lookupProd?.uom || row.uom,
+              unitCost: prod?.unitCost ?? lookupProd?.unitCost ?? row.unitCost,
             }
           : row
       )
@@ -671,18 +685,17 @@ export function OdooPurchaseFormSheet({
   };
 
   const handleAddLine = () => {
-    const defProd = rowProductChoices[0];
     setPoLines((prev) => [
       ...prev,
       {
         key: `line-${Date.now()}-${prev.length}`,
         poLineId: null,
-        productId: defProd?.id ?? null,
+        productId: null,
         sourceSoLineId: null,
-        description: defProd?.name || 'Item PO',
-        uom: defProd?.uom || 'Unit',
+        description: '',
+        uom: 'Unit',
         qtyOrdered: 10,
-        unitCost: defProd?.unitCost || 0,
+        unitCost: 0,
         taxRate: isIntercompanyMaklon ? 0 : defaultTax,
       },
     ]);
@@ -1355,17 +1368,44 @@ export function OdooPurchaseFormSheet({
                     {partnerMap.get(supplierId)?.name || shiCompany?.legalName || '-'}
                   </span>
                 ) : (
-                  <select
-                    value={supplierId}
-                    onChange={(e) => setSupplierId(Number(e.target.value))}
-                    className="w-full py-1 bg-transparent border-b border-slate-200 dark:border-slate-700 focus:border-[#017E84] focus:outline-none text-slate-900 dark:text-slate-100 font-medium"
-                  >
-                    {supplierOptions.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
+                  <OdooMany2One<LookupPartnerItem>
+                    entity="partners"
+                    source="purchase"
+                    value={supplierId || null}
+                    selectedLabel={
+                      partnerMap.get(supplierId)?.name || shiCompany?.legalName || ''
+                    }
+                    extraParams={
+                      isIntercompanyMaklon
+                        ? PURCHASE_ALL_PARTNER_PARAMS
+                        : PURCHASE_VENDOR_PARAMS
+                    }
+                    placeholder={t('purchase.form.lblVendor')}
+                    modalTitle={t('purchase.form.lblVendor')}
+                    getLabel={(p) => p.name}
+                    getSublabel={(p) => p.city || p.email || undefined}
+                    modalColumns={[
+                      {
+                        key: 'name',
+                        label: t('many2one.colName'),
+                        render: (p) => (
+                          <span className="font-medium text-slate-900 dark:text-slate-100">
+                            {p.name}
+                          </span>
+                        ),
+                      },
+                      {
+                        key: 'detail',
+                        label: t('many2one.colDetail'),
+                        render: (p) => (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {[p.city, p.phone || p.email].filter(Boolean).join(' · ') || '-'}
+                          </span>
+                        ),
+                      },
+                    ]}
+                    onChange={(nextId) => setSupplierId(nextId || 0)}
+                  />
                 )}
               </div>
             </div>
@@ -1623,23 +1663,67 @@ export function OdooPurchaseFormSheet({
                         <td className="py-2.5 pr-3 min-w-[180px]">
                           {isLocked ? (
                             <span className="font-medium text-slate-900 dark:text-slate-100">
-                              {rowProd ? `[${rowProd.sku}] ${rowProd.name}` : '-'}
+                              {rowProd
+                                ? `[${rowProd.sku}] ${rowProd.name}`
+                                : row.description || '-'}
                             </span>
                           ) : (
-                            <select
-                              value={row.productId || ''}
-                              onChange={(e) =>
-                                handleLineProductChange(row.key, Number(e.target.value))
+                            <OdooMany2One<LookupProductItem>
+                              entity="products"
+                              source="purchase"
+                              value={row.productId || null}
+                              selectedLabel={
+                                rowProd
+                                  ? `[${rowProd.sku}] ${rowProd.name}`
+                                  : row.productId
+                                    ? row.description
+                                    : ''
                               }
-                              className="w-full py-1 border-b border-slate-300 dark:border-slate-600 bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#017E84]"
-                            >
-                              <option value="">{t('purchase.form.selectProduct')}</option>
-                              {rowProductChoices.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  [{p.sku}] {p.name}
-                                </option>
-                              ))}
-                            </select>
+                              extraParams={
+                                isIntercompanyMaklon
+                                  ? PURCHASE_MAKLON_PRODUCT_PARAMS
+                                  : PURCHASE_PRODUCT_PARAMS
+                              }
+                              placeholder={t('purchase.form.selectProduct')}
+                              modalTitle={t('purchase.form.selectProduct')}
+                              getLabel={(p) => `[${p.sku}] ${p.name}`}
+                              getSublabel={(p) =>
+                                p.uom ? `${p.uom} · ${formatIDR(p.unitCost || 0)}` : undefined
+                              }
+                              modalColumns={[
+                                {
+                                  key: 'sku',
+                                  label: t('many2one.colCode'),
+                                  render: (p) => (
+                                    <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                      {p.sku}
+                                    </span>
+                                  ),
+                                },
+                                {
+                                  key: 'name',
+                                  label: t('many2one.colName'),
+                                  render: (p) => (
+                                    <span className="font-medium text-slate-900 dark:text-slate-100">
+                                      {p.name}
+                                    </span>
+                                  ),
+                                },
+                                {
+                                  key: 'cost',
+                                  label: t('many2one.colDetail'),
+                                  align: 'right',
+                                  render: (p) => (
+                                    <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
+                                      {p.uom} · {formatIDR(p.unitCost || 0)}
+                                    </span>
+                                  ),
+                                },
+                              ]}
+                              onChange={(nextId, item) =>
+                                handleLineProductChange(row.key, nextId || 0, item)
+                              }
+                            />
                           )}
                         </td>
 

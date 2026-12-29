@@ -73,6 +73,9 @@ import {
   PurchaseOrderLinePayload,
   PurchaseOrderPayload,
 } from './OdooPurchaseFormSheet';
+import { OdooMany2One, type LookupPartnerItem } from './OdooMany2One';
+
+const PURCHASE_SUPPLIER_LOOKUP_PARAMS = { type: 'supplier' } as const;
 import type { CreatePoMessagePayload } from './OdooPurchaseChatter';
 import { OdooExportDialog, ExportDialogField } from './OdooExportDialog';
 import { SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
@@ -3767,17 +3770,22 @@ export function OdooPurchaseView({
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                           {t('purchase.view.convertLblVendor')}
                         </label>
-                        <select
-                          value={convertSupplierId}
-                          onChange={(e) => setConvertSupplierId(Number(e.target.value))}
-                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                        >
-                          {supplierChoices.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="px-2.5 py-1 border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-800">
+                          <OdooMany2One<LookupPartnerItem>
+                            entity="partners"
+                            source="purchase"
+                            value={convertSupplierId || null}
+                            selectedLabel={
+                              data.partners.find((p) => p.id === convertSupplierId)?.name || ''
+                            }
+                            extraParams={PURCHASE_SUPPLIER_LOOKUP_PARAMS}
+                            placeholder={t('purchase.view.convertLblVendor')}
+                            modalTitle={t('purchase.view.convertLblVendor')}
+                            getLabel={(p) => p.name}
+                            getSublabel={(p) => p.city || p.email || undefined}
+                            onChange={(nextId) => setConvertSupplierId(nextId || 0)}
+                          />
+                        </div>
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
