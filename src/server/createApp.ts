@@ -7,6 +7,7 @@ import { apiErrorMiddleware, appError, sendErrorResponse } from './errors.ts';
 import { createExpensesRouter } from './expenses.ts';
 import { createExpenseReportsRouter } from './expenseReports.ts';
 import { createRepairRouter } from './repair.ts';
+import { createLookupRouter } from './lookup.ts';
 import { auditLogs, purchaseRequests, stockMoves } from '../db/schema.ts';
 import {
   getInventoryOverviewTrends,
@@ -5776,6 +5777,7 @@ export function createApiApp(): express.Express {
   app.use('/api/expenses', createExpensesRouter());
   app.use('/api/expense-reports', createExpenseReportsRouter());
   app.use('/api/repair', createRepairRouter());
+  app.use('/api/lookup', createLookupRouter());
 
   app.use(apiErrorMiddleware);
 

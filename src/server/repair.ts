@@ -1869,6 +1869,7 @@ export function createRepairRouter(): Router {
     requirePermission('repair', 'view'),
     withCompanyContext(async (req: AuthRequest, res: Response) => {
       try {
+        const workspaceUserId = req.workspaceUserId!;
         const companyId = req.activeCompanyId!;
         const scopeIds =
           req.selectedCompanyIds && req.selectedCompanyIds.length > 0
@@ -1890,7 +1891,12 @@ export function createRepairRouter(): Router {
                 defaultSalesTaxId: products.defaultSalesTaxId,
               })
               .from(products)
-              .where(or(inArray(products.companyId, scopeIds), eq(products.isShared, true)))
+              .where(
+                and(
+                  eq(products.userId, workspaceUserId),
+                  or(inArray(products.companyId, scopeIds), eq(products.isShared, true))
+                )
+              )
               .orderBy(asc(products.name)),
             db
               .select({
@@ -1900,6 +1906,12 @@ export function createRepairRouter(): Router {
                 address: partners.address,
               })
               .from(partners)
+              .where(
+                and(
+                  eq(partners.userId, workspaceUserId),
+                  or(inArray(partners.companyId, scopeIds), eq(partners.isShared, true))
+                )
+              )
               .orderBy(asc(partners.name)),
             db
               .select({
@@ -1913,7 +1925,12 @@ export function createRepairRouter(): Router {
                 qtyReserved: stockLots.qtyReserved,
               })
               .from(stockLots)
-              .where(eq(stockLots.companyId, companyId))
+              .where(
+                and(
+                  eq(stockLots.userId, workspaceUserId),
+                  eq(stockLots.companyId, companyId)
+                )
+              )
               .orderBy(asc(stockLots.lotNumber)),
             db
               .select({
@@ -1937,6 +1954,7 @@ export function createRepairRouter(): Router {
                 customerId: customerDeliveryOrders.customerId,
               })
               .from(customerDeliveryOrders)
+              .where(inArray(customerDeliveryOrders.companyId, scopeIds))
               .orderBy(desc(customerDeliveryOrders.id))
               .limit(100),
             db
