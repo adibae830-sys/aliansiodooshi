@@ -8,6 +8,12 @@ import { createExpensesRouter } from './expenses.ts';
 import { createExpenseReportsRouter } from './expenseReports.ts';
 import { createRepairRouter } from './repair.ts';
 import { createLookupRouter } from './lookup.ts';
+import {
+  getWorkspaceShellCounts,
+  registerPaginatedListRoutes,
+  shouldUseWorkspaceShell,
+  WORKSPACE_SHELL_TABLES,
+} from './workspaceLite.ts';
 import { auditLogs, purchaseRequests, stockMoves } from '../db/schema.ts';
 import {
   getInventoryOverviewTrends,
@@ -919,6 +925,42 @@ export function createApiApp(): express.Express {
           requestedTables = Array.from(new Set(rawList));
         }
         const skipPrefs = req.query.skipPrefs === '1' || req.query.skipPrefs === 'true';
+        const useShell = shouldUseWorkspaceShell(req.query.mode);
+        if (useShell) {
+          const scopeIds =
+            req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+              ? req.selectedCompanyIds
+              : req.activeCompanyId
+                ? [req.activeCompanyId]
+                : [];
+          const [shellData, counts, userPreferences] = await runDbTasks([
+            () =>
+              getErpWorkspace(
+                req.workspaceUserId!,
+                isAdmin,
+                req.activeCompany,
+                req.selectedCompanyIds,
+                undefined,
+                [...WORKSPACE_SHELL_TABLES]
+              ),
+            () => getWorkspaceShellCounts(req.workspaceUserId!, scopeIds),
+            () =>
+              skipPrefs
+                ? Promise.resolve(undefined)
+                : timeAsync('user_preferences', () => getUserPreferences(req.dbUser!.id)),
+          ]);
+          return res.json({
+            mode: 'shell',
+            user: req.dbUser,
+            activeCompany: req.activeCompany ?? null,
+            companies: req.allowedCompanies ?? [],
+            selectedCompanyIds: req.selectedCompanyIds ?? [],
+            ...(skipPrefs ? {} : { userPreferences }),
+            ...shellData,
+            counts,
+          });
+        }
+
         const [data, userPreferences] = await runDbTasks([
           () =>
             getErpWorkspace(
@@ -5778,6 +5820,7 @@ export function createApiApp(): express.Express {
   app.use('/api/expense-reports', createExpenseReportsRouter());
   app.use('/api/repair', createRepairRouter());
   app.use('/api/lookup', createLookupRouter());
+  registerPaginatedListRoutes(app);
 
   app.use(apiErrorMiddleware);
 
