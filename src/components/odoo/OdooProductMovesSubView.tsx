@@ -180,6 +180,7 @@ export function OdooProductMovesSubView({
           fk === 'outgoing' &&
           row.toLoc !== 'Production' &&
           !row.toLoc.includes('Production') &&
+          !row.toLoc.includes('Consumed') &&
           !row.toLoc.includes('Scrap') &&
           !row.isOutgoingCustomer
         ) {

@@ -16,6 +16,8 @@ export type RepairPriority = 'normal' | 'urgent';
 export type RepairLineType = 'add' | 'remove' | 'recycle';
 export type RepairPartsAvailability = 'none' | 'available' | 'partial' | 'not_available';
 
+export const REPAIR_CONSUMPTION_LOCATION = 'Repair/Consumed';
+
 export interface RepairPricelistRow {
   id: number;
   companyId?: number;

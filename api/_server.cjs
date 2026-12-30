@@ -28277,10 +28277,11 @@ function canConfirmBeforeRepair(params) {
   if (params.underWarranty || Number(params.amountTotal || 0) <= 1e-3) return { ok: true };
   return { ok: Boolean(params.hasConfirmedQuotationOrInvoice) };
 }
+var REPAIR_CONSUMPTION_LOCATION = "Repair/Consumed";
 function resolveRepairLineDestination(lineType, headerLocations) {
   if (lineType === "remove") return headerLocations.removedLocation;
   if (lineType === "recycle") return headerLocations.recycleLocation;
-  return headerLocations.productDestLocation;
+  return REPAIR_CONSUMPTION_LOCATION;
 }
 function isSellableRepairOutputStatus(lineType) {
   if (lineType === "remove" || lineType === "recycle") return "quarantine";
@@ -28482,7 +28483,7 @@ async function validateAndNormalizeLines(tx, companyId, rawLines, effectiveWarra
       }
     }
     const srcLocation = typeof obj.srcLocation === "string" && obj.srcLocation.trim() ? obj.srcLocation.trim() : headerLocations.partsSrcLocation;
-    const destLocation = typeof obj.destLocation === "string" && obj.destLocation.trim() ? obj.destLocation.trim() : resolveRepairLineDestination(lineType, headerLocations);
+    const destLocation = lineType === "add" ? REPAIR_CONSUMPTION_LOCATION : typeof obj.destLocation === "string" && obj.destLocation.trim() ? obj.destLocation.trim() : resolveRepairLineDestination(lineType, headerLocations);
     const rawLotNo = typeof obj.lotNumber === "string" ? obj.lotNumber.trim() : "";
     const lotNumber = rawLotNo ? validateBatchLotFormat(rawLotNo, { required: false, label: "Nomor Lot" }) : null;
     const rawExpiry = typeof obj.expiryDate === "string" ? obj.expiryDate.trim() : "";
@@ -30353,20 +30354,21 @@ function createRepairRouter() {
                 productId: line.productId,
                 lotId: srcLot.id,
                 fromLocation: line.srcLocation || srcLot.warehouseLocation,
-                toLocation: ro.productDestLocation,
+                toLocation: REPAIR_CONSUMPTION_LOCATION,
                 qty: qty.toFixed(3),
-                stockStatus: "available",
+                stockStatus: "consumed",
                 sourceDocType: "repair_order",
                 sourceDocId: ro.id,
                 sourceDocNumber: ro.repairNumber,
                 actorUserId,
-                notes: `Repair Add (${ro.repairNumber})`
+                notes: `Repair Add / Konsumsi (${ro.repairNumber})`
               }).returning({ id: stockMoves.id });
               createdMoveCount += 1;
               await tx.update(repairOrderLines).set({
                 qtyDone: qty.toFixed(3),
                 lotNumber: srcLot.lotNumber,
                 expiryDate: srcLot.expiryDate,
+                destLocation: REPAIR_CONSUMPTION_LOCATION,
                 stockMoveId: move.id
               }).where((0, import_drizzle_orm14.eq)(repairOrderLines.id, line.id));
             } else {

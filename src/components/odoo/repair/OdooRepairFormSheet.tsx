@@ -43,6 +43,7 @@ import {
   type RepairSettingsPayload,
   type RepairShortageItem,
   type RepairState,
+  REPAIR_CONSUMPTION_LOCATION,
   computeClientLineAmounts,
   computeClientWarrantyActive,
   getRepairStateBadgeClass,
@@ -490,7 +491,7 @@ export function OdooRepairFormSheet({
   const defaultDestForType = (lt: RepairLineType): string => {
     if (lt === 'remove') return removedLocation;
     if (lt === 'recycle') return recycleLocation;
-    return productDestLocation;
+    return REPAIR_CONSUMPTION_LOCATION;
   };
 
   const defaultSrcForType = (lt: RepairLineType): string => {
@@ -513,7 +514,7 @@ export function OdooRepairFormSheet({
         qtyDemand: 1,
         uom: 'Unit',
         srcLocation: partsSrcLocation,
-        destLocation: productDestLocation,
+        destLocation: REPAIR_CONSUMPTION_LOCATION,
         unitCost: 0,
         unitPrice: 0,
         taxId: null,
@@ -595,7 +596,10 @@ export function OdooRepairFormSheet({
         qtyDemand: Math.max(0.001, Number(l.qtyDemand || 1)),
         uom: l.uom || 'Unit',
         srcLocation: l.srcLocation?.trim() || defaultSrcForType(l.lineType),
-        destLocation: l.destLocation?.trim() || defaultDestForType(l.lineType),
+        destLocation:
+          l.lineType === 'add'
+            ? REPAIR_CONSUMPTION_LOCATION
+            : l.destLocation?.trim() || defaultDestForType(l.lineType),
         unitCost: Math.max(0, Math.round(Number(l.unitCost || 0))),
         unitPrice: effectiveWarranty ? 0 : Math.max(0, Number(l.unitPrice || 0)),
         taxId: l.taxId || null,
@@ -1633,13 +1637,24 @@ export function OdooRepairFormSheet({
                                 />
                               </td>
                               <td className="py-2 px-1.5">
-                                <input
-                                  type="text"
-                                  disabled={!isEditable}
-                                  value={line.destLocation ?? defaultDestForType(line.lineType)}
-                                  onChange={(e) => handleUpdateLine(idx, { destLocation: e.target.value })}
-                                  className="w-full px-1.5 py-1 font-mono text-[11px] border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                                />
+                                {line.lineType === 'add' ? (
+                                  <input
+                                    type="text"
+                                    readOnly
+                                    disabled
+                                    value={REPAIR_CONSUMPTION_LOCATION}
+                                    title={t('inventory.view.colConsumed')}
+                                    className="w-full px-1.5 py-1 font-mono text-[11px] border border-slate-200 dark:border-slate-700 rounded bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 cursor-not-allowed"
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    disabled={!isEditable}
+                                    value={line.destLocation ?? defaultDestForType(line.lineType)}
+                                    onChange={(e) => handleUpdateLine(idx, { destLocation: e.target.value })}
+                                    className="w-full px-1.5 py-1 font-mono text-[11px] border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                  />
+                                )}
                               </td>
                               <td className="py-2 px-1.5">
                                 <input

@@ -3187,11 +3187,19 @@ export function OdooInventoryView({
                               const q = search.toLowerCase();
                               const prodName =
                                 productMap.get(sm.productId)?.name?.toLowerCase() || '';
+                              const isConsumed =
+                                sm.toLocation === 'Repair/Consumed' ||
+                                sm.toLocation === 'Production/Consumed' ||
+                                sm.stockStatus === 'consumed';
                               return (
                                 (sm.sourceDocNumber || '').toLowerCase().includes(q) ||
                                 prodName.includes(q) ||
                                 sm.fromLocation.toLowerCase().includes(q) ||
-                                sm.toLocation.toLowerCase().includes(q)
+                                sm.toLocation.toLowerCase().includes(q) ||
+                                (isConsumed &&
+                                  (q.includes('consum') ||
+                                    q.includes('konsum') ||
+                                    q.includes('keluar')))
                               );
                             })
                             .map((sm) => {
@@ -3199,6 +3207,10 @@ export function OdooInventoryView({
                               const ownerCompany = sm.ownerCompanyId
                                 ? companyMap.get(sm.ownerCompanyId)
                                 : null;
+                              const isConsumed =
+                                sm.toLocation === 'Repair/Consumed' ||
+                                sm.toLocation === 'Production/Consumed' ||
+                                sm.stockStatus === 'consumed';
                               return (
                                 <tr key={sm.id} className="hover:bg-slate-50">
                                   <td className="py-2.5 px-4 font-mono text-[#017E84]">
@@ -3212,7 +3224,14 @@ export function OdooInventoryView({
                                     {sm.fromLocation}
                                   </td>
                                   <td className="py-2.5 px-4 font-mono text-slate-800">
-                                    {sm.toLocation}
+                                    <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                      <span>{sm.toLocation}</span>
+                                      {isConsumed && (
+                                        <span className="px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-700/60">
+                                          {t('inventory.view.colConsumed')}
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
                                   <td className="py-2.5 px-4 text-slate-700">
                                     {ownerCompany?.shortName ||
@@ -3222,7 +3241,13 @@ export function OdooInventoryView({
                                     {formatQty(sm.qty)} {prod?.uom}
                                   </td>
                                   <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600">
-                                    {sm.stockStatus}
+                                    {isConsumed ? (
+                                      <span className="font-semibold text-amber-700 dark:text-amber-300">
+                                        {sm.stockStatus}
+                                      </span>
+                                    ) : (
+                                      sm.stockStatus
+                                    )}
                                   </td>
                                 </tr>
                               );

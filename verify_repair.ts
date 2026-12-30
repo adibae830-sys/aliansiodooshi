@@ -10,6 +10,7 @@ import {
 } from './src/db/step6.ts';
 import { ERROR_CODES } from './src/server/errors.ts';
 import {
+  REPAIR_CONSUMPTION_LOCATION,
   canConfirmBeforeRepair,
   canTransitionRepairState,
   computeRepairLineAmounts,
@@ -321,13 +322,15 @@ function runChecks() {
     removedLocation: 'WH-SHI/Repair-Removed',
     recycleLocation: 'WH-SHI/Repair-Recycle',
   };
-  assert.equal(resolveRepairLineDestination('add', locs), 'WH-SHI/FG');
+  assert.equal(REPAIR_CONSUMPTION_LOCATION, 'Repair/Consumed');
+  assert.equal(resolveRepairLineDestination('add', locs), 'Repair/Consumed');
+  assert.notEqual(resolveRepairLineDestination('add', locs), 'WH-SHI/FG');
   assert.equal(resolveRepairLineDestination('remove', locs), 'WH-SHI/Repair-Removed');
   assert.equal(resolveRepairLineDestination('recycle', locs), 'WH-SHI/Repair-Recycle');
   assert.equal(isSellableRepairOutputStatus('remove'), 'quarantine');
   assert.equal(isSellableRepairOutputStatus('recycle'), 'quarantine');
   assert.equal(isSellableRepairOutputStatus('add'), 'available');
-  console.log('PASS: Part line destination & non-sellable quarantine status');
+  console.log('PASS: Part line destination (add -> Repair/Consumed) & non-sellable quarantine status');
 
   // 7. Company role guard for physical actions
   assert.equal(isPhysicalRepairCompany('manufacturer_maklon'), true);
@@ -611,6 +614,73 @@ function runChecks() {
   const auditDoc = readText('docs/repair-audit.md');
   assert.match(auditDoc, /biaya garansi/i);
   console.log('PASS: docs/repair-audit.md documents deferred warranty cost');
+
+  // 15. Repair add-line consumption regression checks (stock_lots, FG absence, stock_moves consumed, standalone SQL)
+  const addBranchStart = routerCode.indexOf("if (lineType === 'add') {\n              if (!line.lotId)");
+  const addBranchEnd = routerCode.indexOf('} else {\n              const targetLocation = resolveRepairLineDestination(lineType,', addBranchStart);
+  assert.ok(addBranchStart > 0 && addBranchEnd > addBranchStart, 'Could not slice End Repair add branch');
+  const addBranch = routerCode.slice(addBranchStart, addBranchEnd);
+
+  // Stock lot decremented exactly once; no new stock_lot created in FG for consumed parts
+  const lotUpdateMatches = addBranch.match(/\.update\(stockLots\)/g) ?? [];
+  assert.equal(lotUpdateMatches.length, 1, 'add branch must update stockLots exactly once');
+  assert.doesNotMatch(addBranch, /\.insert\(stockLots\)/, 'add branch must not insert stockLots');
+  assert.doesNotMatch(addBranch, /addOrCreateNonSellableLot/, 'add branch must not create destination lot');
+  assert.doesNotMatch(addBranch, /toLocation:\s*ro\.productDestLocation/, 'add branch must not move parts to productDestLocation/FG');
+  assert.match(addBranch, /toLocation:\s*REPAIR_CONSUMPTION_LOCATION/, 'add branch must route to REPAIR_CONSUMPTION_LOCATION');
+  assert.match(addBranch, /stockStatus:\s*'consumed'/, 'add branch stock move must have stockStatus consumed');
+  assert.match(addBranch, /destLocation:\s*REPAIR_CONSUMPTION_LOCATION/, 'add branch must persist destLocation Repair/Consumed on line');
+
+  // Remove/Recycle branch remains unchanged (quarantine + addOrCreateNonSellableLot)
+  const elseBranchEnd = routerCode.indexOf('let productStockMoveId:', addBranchEnd);
+  assert.ok(elseBranchEnd > addBranchEnd, 'Could not slice remove/recycle branch');
+  const elseBranch = routerCode.slice(addBranchEnd, elseBranchEnd);
+  assert.match(elseBranch, /resolveRepairLineDestination\(lineType/);
+  assert.match(elseBranch, /addOrCreateNonSellableLot/);
+  assert.match(elseBranch, /qcStatus:\s*'quarantine'/);
+
+  // Pure stock-balance invariant check for an End Repair add-line event
+  const mockLots = [
+    { id: 101, productId: 50, warehouseLocation: 'WH-SHI/RM', qtyOnHand: 10 },
+  ];
+  const addQty = 3;
+  const totalBefore = mockLots.reduce((s, l) => s + l.qtyOnHand, 0);
+  mockLots[0].qtyOnHand -= addQty;
+  const moveRecord = {
+    fromLocation: mockLots[0].warehouseLocation,
+    toLocation: resolveRepairLineDestination('add', locs),
+    qty: addQty,
+    stockStatus: 'consumed',
+  };
+  const totalAfter = mockLots.reduce((s, l) => s + l.qtyOnHand, 0);
+  const fgMaterialStock = mockLots
+    .filter((l) => l.warehouseLocation === 'WH-SHI/FG')
+    .reduce((s, l) => s + l.qtyOnHand, 0);
+  assert.equal(mockLots[0].qtyOnHand, 7);
+  assert.equal(totalAfter, totalBefore - addQty);
+  assert.equal(fgMaterialStock, 0);
+  assert.equal(moveRecord.toLocation, 'Repair/Consumed');
+  assert.equal(moveRecord.stockStatus, 'consumed');
+
+  // Check OdooProductMovesSubView and OdooInventoryView recognize Repair/Consumed
+  const productMovesUi = readText('src/components/odoo/OdooProductMovesSubView.tsx');
+  assert.match(productMovesUi, /!row\.toLoc\.includes\('Consumed'\)/);
+  const invViewUi = readText('src/components/odoo/OdooInventoryView.tsx');
+  assert.match(invViewUi, /sm\.toLocation === 'Repair\/Consumed'/);
+
+  // Check standalone manual SQL script safety & non-auto execution
+  const fixSql = readText('scripts/fix-repair-consumption.sql');
+  assert.match(fixSql, /DRY-RUN/i);
+  assert.match(fixSql, /BEGIN;/);
+  assert.match(fixSql, /COMMIT;/);
+  assert.match(fixSql, /IS DISTINCT FROM 'Repair\/Consumed'/);
+  assert.match(fixSql, /GET DIAGNOSTICS/);
+  assert.match(fixSql, /product_stock_move_id/);
+  assert.doesNotMatch(fixSql, /UPDATE\s+stock_lots/i);
+  assert.doesNotMatch(fixSql, /INSERT\s+INTO\s+warehouse_locations/i);
+  assert.doesNotMatch(fixSql, /DELETE\s+FROM/i);
+  assert.doesNotMatch(readText('src/db/bootstrap.ts'), /fix-repair-consumption/);
+  console.log('PASS: Repair add-line consumption (Repair/Consumed), FG absence, inventory/moves filters & standalone SQL script');
 
   console.log('ALL REPAIR CHECKS PASSED');
 }

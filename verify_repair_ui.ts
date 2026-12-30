@@ -371,4 +371,10 @@ check('lotRequired highlights missing-lot Parts rows with red border and shows p
   assert.ok(repairServer.includes('{ product: missingNames.join'), 'Server should include missing product names in err.repair.lotRequired');
 });
 
+check('Parts Dest. Location for add rows is read-only Repair/Consumed while remove/recycle stay editable', () => {
+  const repairTypes = read('src/components/odoo/repair/repairTypes.ts');
+  assert.ok(repairTypes.includes("REPAIR_CONSUMPTION_LOCATION = 'Repair/Consumed'"));
+  assert.match(repairForm, /line\.lineType === 'add' \?\s*\(\s*<input[\s\S]{0,180}readOnly[\s\S]{0,120}value=\{REPAIR_CONSUMPTION_LOCATION\}/);
+});
+
 console.log(`\nALL ${passed} REPAIR UI CHECKS PASSED`);

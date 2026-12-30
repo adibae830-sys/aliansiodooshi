@@ -281,6 +281,8 @@ export function parseRepairNumberSequence(
   return { year, seq };
 }
 
+export const REPAIR_CONSUMPTION_LOCATION = 'Repair/Consumed';
+
 export function resolveRepairLineDestination(
   lineType: RepairLineType,
   headerLocations: {
@@ -291,7 +293,7 @@ export function resolveRepairLineDestination(
 ): string {
   if (lineType === 'remove') return headerLocations.removedLocation;
   if (lineType === 'recycle') return headerLocations.recycleLocation;
-  return headerLocations.productDestLocation;
+  return REPAIR_CONSUMPTION_LOCATION;
 }
 
 export function isSellableRepairOutputStatus(lineType: RepairLineType): 'quarantine' | 'available' {
@@ -627,9 +629,11 @@ async function validateAndNormalizeLines(
         ? obj.srcLocation.trim()
         : headerLocations.partsSrcLocation;
     const destLocation =
-      typeof obj.destLocation === 'string' && obj.destLocation.trim()
-        ? obj.destLocation.trim()
-        : resolveRepairLineDestination(lineType, headerLocations);
+      lineType === 'add'
+        ? REPAIR_CONSUMPTION_LOCATION
+        : typeof obj.destLocation === 'string' && obj.destLocation.trim()
+          ? obj.destLocation.trim()
+          : resolveRepairLineDestination(lineType, headerLocations);
 
     const rawLotNo = typeof obj.lotNumber === 'string' ? obj.lotNumber.trim() : '';
     const lotNumber = rawLotNo ? validateBatchLotFormat(rawLotNo, { required: false, label: 'Nomor Lot' }) : null;
@@ -1299,12 +1303,14 @@ export async function importRepairOrderHistoricalInTx(
       uom: l.uom?.trim() || 'Unit',
       srcLocation: l.srcLocation?.trim() || defaults.partsSrcLocation,
       destLocation:
-        l.destLocation?.trim() ||
-        resolveRepairLineDestination(l.lineType, {
-          productDestLocation: defaults.productDestLocation,
-          removedLocation: defaults.removedLocation,
-          recycleLocation: defaults.recycleLocation,
-        }),
+        l.lineType === 'add'
+          ? REPAIR_CONSUMPTION_LOCATION
+          : l.destLocation?.trim() ||
+            resolveRepairLineDestination(l.lineType, {
+              productDestLocation: defaults.productDestLocation,
+              removedLocation: defaults.removedLocation,
+              recycleLocation: defaults.recycleLocation,
+            }),
       unitCost: Math.max(0, Math.round(Number(l.unitCost ?? 0))),
       unitPrice: Math.round(amounts.unitPrice),
       taxId: l.lineType === 'add' ? l.taxId ?? null : null,
@@ -3537,14 +3543,14 @@ export function createRepairRouter(): Router {
                   productId: line.productId,
                   lotId: srcLot.id,
                   fromLocation: line.srcLocation || srcLot.warehouseLocation,
-                  toLocation: ro.productDestLocation,
+                  toLocation: REPAIR_CONSUMPTION_LOCATION,
                   qty: qty.toFixed(3),
-                  stockStatus: 'available',
+                  stockStatus: 'consumed',
                   sourceDocType: 'repair_order',
                   sourceDocId: ro.id,
                   sourceDocNumber: ro.repairNumber,
                   actorUserId,
-                  notes: `Repair Add (${ro.repairNumber})`,
+                  notes: `Repair Add / Konsumsi (${ro.repairNumber})`,
                 })
                 .returning({ id: stockMoves.id });
               createdMoveCount += 1;
@@ -3555,6 +3561,7 @@ export function createRepairRouter(): Router {
                   qtyDone: qty.toFixed(3),
                   lotNumber: srcLot.lotNumber,
                   expiryDate: srcLot.expiryDate,
+                  destLocation: REPAIR_CONSUMPTION_LOCATION,
                   stockMoveId: move.id,
                 })
                 .where(eq(repairOrderLines.id, line.id));
