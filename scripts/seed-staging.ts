@@ -8,13 +8,15 @@
  * SAFETY GUARDS:
  *   1. Refuses to run unless STAGING_CONFIRM=yes
  *   2. Refuses to run if DATABASE_URL is missing or malformed
- *   3. Refuses to run unless DATABASE_URL host/db contains a staging marker
- *      (staging, stg, stage, localhost, 127.0.0.1)
- *   4. Refuses to run if DATABASE_URL host/db matches a production marker
- *      (prod, production, live, main) or any ref in PROD_DB_REFS / PROD_PROJECT_REF
+ *   3. Refuses to run if STAGING_PROJECT_REF equals PROD_PROJECT_REF / PROD_DB_REFS
+ *   4. Refuses to run if DATABASE_URL matches PROD_PROJECT_REF / PROD_DB_REFS
+ *      or contains a production marker (prod, production, live, main)
+ *   5. Requires either STAGING_PROJECT_REF matching host/user pooler OR a staging
+ *      marker (staging, stg, stage, localhost, 127.0.0.1)
  *
  * Usage (staging ONLY):
- *   STAGING_CONFIRM=yes DATABASE_URL="postgresql://..." npx tsx scripts/seed-staging.ts
+ *   STAGING_CONFIRM=yes STAGING_PROJECT_REF="<ref>" PROD_PROJECT_REF="<prod_ref>" \
+ *   DATABASE_URL="postgresql://..." npx tsx scripts/seed-staging.ts
  */
 import 'dotenv/config';
 import path from 'node:path';
@@ -83,7 +85,10 @@ export function assertSafeStagingTarget(
   const dbName = decodeURIComponent(parsed.pathname.replace(/^\/+/, '')).toLowerCase();
   const userPart = decodeURIComponent(parsed.username || '').toLowerCase();
   const identity = `${host}|${dbName}|${userPart}`;
+  const poolerIdentity = `${host}|${userPart}`;
   const sanitizedTarget = `${host}:${parsed.port || '5432'}/${dbName || 'postgres'}`;
+
+  const stagingRef = String(env.STAGING_PROJECT_REF ?? '').trim().toLowerCase();
 
   // Optional explicit production project reference blocklist (comma-separated)
   const blockedRefs = [env.PROD_PROJECT_REF, env.PROD_DB_REFS]
@@ -91,6 +96,13 @@ export function assertSafeStagingTarget(
     .flatMap((v) => String(v).split(','))
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+
+  if (stagingRef && blockedRefs.includes(stagingRef)) {
+    return {
+      ok: false,
+      reason: 'Refusing to seed: STAGING_PROJECT_REF sama dengan PROD_PROJECT_REF / PROD_DB_REFS.',
+    };
+  }
 
   for (const ref of blockedRefs) {
     if (identity.includes(ref)) {
@@ -112,7 +124,8 @@ export function assertSafeStagingTarget(
     }
   }
 
-  // Require an explicit staging marker on host, db name, or Supabase pooler user ref
+  // Staging marker satisfied by STAGING_PROJECT_REF matching host/pooler user, or legacy word markers
+  const matchesStagingRef = Boolean(stagingRef) && poolerIdentity.includes(stagingRef);
   const hasStagingMarker = STAGING_MARKERS.some((marker) => {
     const escaped = marker.replace(/\./g, '\\.');
     if (marker === 'localhost' || marker === '127.0.0.1') {
@@ -122,10 +135,10 @@ export function assertSafeStagingTarget(
     return re.test(identity);
   });
 
-  if (!hasStagingMarker) {
+  if (!matchesStagingRef && !hasStagingMarker) {
     return {
       ok: false,
-      reason: `Refusing to seed: DATABASE_URL (${sanitizedTarget}) tidak mengandung penanda staging (staging / stg / stage / localhost).`,
+      reason: `Refusing to seed: DATABASE_URL (${sanitizedTarget}) tidak cocok dengan STAGING_PROJECT_REF dan tidak mengandung penanda staging (staging / stg / stage / localhost).`,
     };
   }
 

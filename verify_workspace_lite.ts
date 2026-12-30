@@ -182,7 +182,61 @@ check('seed-staging.ts enforces STAGING_CONFIRM=yes, staging marker, and blocks 
     false
   );
 
-  // Valid staging targets accepted (credentials stripped from sanitizedTarget)
+  // STAGING_PROJECT_REF matches random Supabase pooler user -> ok
+  const okPoolerRef = assertSafeStagingTarget({
+    STAGING_CONFIRM: 'yes',
+    STAGING_PROJECT_REF: 'abcdefghij',
+    PROD_PROJECT_REF: 'zyxwvutsrq',
+    DATABASE_URL: 'postgresql://postgres.abcdefghij:supersecret@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+  });
+  assert.equal(okPoolerRef.ok, true);
+  if (okPoolerRef.ok) {
+    assert.doesNotMatch(okPoolerRef.sanitizedTarget, /supersecret/);
+  }
+
+  // STAGING_PROJECT_REF matches direct Supabase host -> ok
+  const okDirectRef = assertSafeStagingTarget({
+    STAGING_CONFIRM: 'yes',
+    STAGING_PROJECT_REF: 'abcdefghij',
+    PROD_PROJECT_REF: 'zyxwvutsrq',
+    DATABASE_URL: 'postgresql://postgres:supersecret@db.abcdefghij.supabase.co:5432/postgres',
+  });
+  assert.equal(okDirectRef.ok, true);
+
+  // STAGING_PROJECT_REF mismatch -> rejected
+  assert.equal(
+    assertSafeStagingTarget({
+      STAGING_CONFIRM: 'yes',
+      STAGING_PROJECT_REF: 'abcdefghij',
+      PROD_PROJECT_REF: 'zyxwvutsrq',
+      DATABASE_URL: 'postgresql://postgres.otherproject:secret@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+    }).ok,
+    false
+  );
+
+  // STAGING_PROJECT_REF === PROD_PROJECT_REF -> rejected
+  assert.equal(
+    assertSafeStagingTarget({
+      STAGING_CONFIRM: 'yes',
+      STAGING_PROJECT_REF: 'abcdefghij',
+      PROD_PROJECT_REF: 'ABCDEFGHIJ',
+      DATABASE_URL: 'postgresql://postgres.abcdefghij:secret@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+    }).ok,
+    false
+  );
+
+  // STAGING_PROJECT_REF inside PROD_DB_REFS -> rejected
+  assert.equal(
+    assertSafeStagingTarget({
+      STAGING_CONFIRM: 'yes',
+      STAGING_PROJECT_REF: 'abcdefghij',
+      PROD_DB_REFS: 'otherprod, abcdefghij',
+      DATABASE_URL: 'postgresql://postgres.abcdefghij:secret@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+    }).ok,
+    false
+  );
+
+  // Valid legacy staging word markers still accepted
   const okSupa = assertSafeStagingTarget({
     STAGING_CONFIRM: 'yes',
     DATABASE_URL: 'postgresql://postgres.herbal-stg:supersecret@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',

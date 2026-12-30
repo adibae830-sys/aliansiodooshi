@@ -9,14 +9,15 @@ Panduan ini menjelaskan cara menyiapkan **project staging terpisah** untuk mengu
 ## 1. Buat Project Supabase Staging
 
 1. Buka [Supabase Dashboard](https://supabase.com/dashboard) → **New project**.
-2. Beri nama yang mengandung penanda staging (wajib agar guard `scripts/seed-staging.ts` mengizinkan seeding), misalnya: **`herbal-erp-staging`**.
+2. Beri nama yang jelas sebagai staging, misalnya **`herbal-erp-staging`**.
 3. Pilih region yang sama dengan produksi (mis. `ap-southeast-1` / Singapore).
 4. Simpan password database di password manager Anda.
-5. Setelah project siap, buka **Connect → Connection string (URI)** dan salin URL Postgres (session pooler atau direct connection). Pastikan URL/nama project mengandung penanda `staging`, `stg`, atau `stage` — contoh format:
+5. Setelah project siap, catat **Project Ref** (kode acak 20 karakter) dari URL dashboard Supabase (`https://supabase.com/dashboard/project/<STAGING_PROJECT_REF>`) atau dari **Project Settings → General → Reference ID**. Lakukan hal yang sama untuk project produksi agar Anda bisa mengisi `PROD_PROJECT_REF` sebagai pengaman.
+   Buka **Connect → Connection string (URI)** dan salin URL Postgres (session pooler atau direct connection):
    ```text
    postgresql://postgres.<STAGING_PROJECT_REF>:<STAGING_DB_PASSWORD>@<STAGING_HOST>:5432/postgres?sslmode=require
    ```
-   *(Jangan pakai nama project yang mengandung kata `prod`, `production`, `live`, atau `main`.)*
+   *(Kode project pada direct connection juga terlihat di host `db.<STAGING_PROJECT_REF>.supabase.co`, sedangkan pada pooler terlihat di username `postgres.<STAGING_PROJECT_REF>`.)*
 6. Buat dua bucket Storage (jika belum ada):
    - `company-logos` (sesuai kebutuhan preview logo)
    - `expense-receipts` (**Private** — wajib private, bukan public)
@@ -76,19 +77,23 @@ Jika tidak memakai `psql`, jalankan file satu per satu di **SQL Editor**:
 
 ## 3. Isi Data Dummy Staging (10.000 Produk)
 
-Login **sekali** ke aplikasi staging (agar baris awal `users` & `companies` terbentuk), lalu jalankan script seed:
+Login **sekali** ke aplikasi staging (agar baris awal `users` & `companies` terbentuk), lalu jalankan script seed dengan mengisi kode project dari URL Supabase ke `STAGING_PROJECT_REF` dan `PROD_PROJECT_REF`:
 
 ```bash
 STAGING_CONFIRM=yes \
-DATABASE_URL="postgresql://postgres.<STAGING_PROJECT_REF>:<STAGING_DB_PASSWORD>@<STAGING_HOST>:5432/postgres?sslmode=require" \
+STAGING_PROJECT_REF="<STAGING_PROJECT_REF>" \
 PROD_PROJECT_REF="<PRODUCTION_PROJECT_REF>" \
+DATABASE_URL="postgresql://postgres.<STAGING_PROJECT_REF>:<STAGING_DB_PASSWORD>@<STAGING_HOST>:5432/postgres?sslmode=require" \
 npx tsx scripts/seed-staging.ts
 ```
 
+Contoh jika URL project staging adalah `https://supabase.com/dashboard/project/abcdefghij1234567890` dan URL project produksi adalah `https://supabase.com/dashboard/project/zyxwvutsrq0987654321`, isi `STAGING_PROJECT_REF="abcdefghij1234567890"` dan `PROD_PROJECT_REF="zyxwvutsrq0987654321"`.
+
 Perlindungan bawaan `scripts/seed-staging.ts`:
 - Menolak jalan jika `STAGING_CONFIRM` bukan `yes`.
-- Menolak jalan jika `DATABASE_URL` tidak mengandung penanda `staging`, `stg`, `stage`, atau `localhost`.
-- Menolak jalan jika `DATABASE_URL` mengandung penanda produksi (`prod`, `production`, `live`, `main`) atau cocok dengan `PROD_PROJECT_REF` / `PROD_DB_REFS`.
+- Menolak jalan jika `STAGING_PROJECT_REF` sama dengan `PROD_PROJECT_REF` atau ada di `PROD_DB_REFS`.
+- Menolak jalan jika `DATABASE_URL` cocok dengan `PROD_PROJECT_REF` / `PROD_DB_REFS` atau mengandung penanda produksi (`prod`, `production`, `live`, `main`).
+- Mewajibkan salah satu terpenuhi: host / username pooler di `DATABASE_URL` mengandung `STAGING_PROJECT_REF`, **atau** (alternatif untuk lingkungan lokal/kustom) mengandung kata `staging`, `stg`, `stage`, maupun `localhost`/`127.0.0.1`.
 - **Idempotent:** memakai prefix deterministik (`STG-PRD-*`, `[STG-*]`, `STG-LOT-*`, `STG-BOM-*`). Menjalankan ulang script tidak akan menduplikasi data.
 - Sekitar **20%** lot stok sengaja dibuat `qty_on_hand = 0` untuk menguji penyembunyian default pada `/api/inventory/lots` (toggle `includeZero=1`).
 
