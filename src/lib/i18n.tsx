@@ -1450,6 +1450,14 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Sales Order Jasa Maklon (PT SHI)',
     en: 'Maklon Service Sales Order (PT SHI)',
   },
+  'sales.form.scopeRepairBadge': {
+    id: 'Dari Repair {ref}',
+    en: 'From Repair {ref}',
+  },
+  'sales.view.lblRepairTag': {
+    id: 'Repair',
+    en: 'Repair',
+  },
   'sales.form.planMoComplete': { id: 'MO Sudah Lengkap', en: 'MO Complete' },
   'sales.form.planMoPartial': {
     id: 'MO Sebagian — Buat Sisa Batch',
@@ -1775,6 +1783,10 @@ export const ERP_I18N: I18nDictionary = {
   'sales.view.lblOther': { id: 'Lainnya', en: 'Other' },
   'sales.view.lblEmptyParens': { id: '(Kosong)', en: '(Empty)' },
   'sales.view.lblMultiItemProduct': { id: 'Produk Multi-Item', en: 'Multi-Item Product' },
+  'sales.view.multiItemsCount': {
+    id: 'Beberapa produk ({count} baris)',
+    en: 'Multiple products ({count} lines)',
+  },
   'sales.view.lblMultiProduct': { id: 'Multi-Produk', en: 'Multi-Product' },
   'sales.view.lblNoCity': { id: 'Tanpa Kota', en: 'No City' },
   'sales.view.lblBpomMissing': {
@@ -8555,6 +8567,14 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Lot stok komponen wajib dipilih sebelum menyelesaikan perbaikan untuk: {product}.',
     en: 'Component stock lot is required before completing the repair for: {product}.',
   },
+  'err.repair.noBillableLines': {
+    id: 'Tidak ada baris yang dapat ditagih. Tambahkan minimal 1 baris Part (Add) atau Operations terlebih dahulu.',
+    en: 'No billable lines found. Add at least 1 Part (Add) or Operations line first.',
+  },
+  'err.repair.emptyEndWarning': {
+    id: 'Repair Order ini belum memiliki baris Parts (Add) maupun Operations. Tambahkan baris yang dipakai terlebih dahulu, atau konfirmasi jika memang selesai tanpa pemakaian bahan/jasa.',
+    en: 'This Repair Order has no Parts (Add) or Operations lines yet. Add consumed parts/services first, or confirm to complete without lines.',
+  },
   'err.repair.lotInvalid': {
     id: 'Nomor lot {lot} tidak valid atau sudah digunakan untuk produk lain.',
     en: 'Lot number {lot} is invalid or already assigned to another product.',
@@ -9026,6 +9046,11 @@ export const ERP_I18N: I18nDictionary = {
   'repair.action.createInvoice': { id: 'Buat Invoice', en: 'Create Invoice' },
   'repair.action.setToQuotation': { id: 'Kembalikan ke Quotation', en: 'Set to Quotation' },
   'repair.smart.invoices': { id: 'Invoice', en: 'Invoices' },
+  'repair.smart.invoiceSingle': { id: 'Invoice', en: 'Invoice' },
+  'repair.emptyEnd.title': { id: 'Selesaikan Tanpa Baris Bahan/Jasa?', en: 'Complete Without Parts or Operations?' },
+  'repair.emptyEnd.body': { id: 'Repair Order ini tidak memiliki baris Parts (Add) maupun Operations yang tersimpan. Pastikan tidak ada pemakaian bahan yang terlewat sebelum menyelesaikan perbaikan.', en: 'This Repair Order has no saved Parts (Add) or Operations lines. Please make sure no material consumption was missed before ending the repair.' },
+  'repair.emptyEnd.back': { id: 'Kembali & Tambah Baris', en: 'Go Back & Add Lines' },
+  'repair.emptyEnd.proceed': { id: 'Tetap Selesaikan', en: 'Complete Anyway' },
   'repair.notice.beforeRepairBlocked': { id: 'Metode tagih "Sebelum Perbaikan": konfirmasi diblokir hingga Quotation dikonfirmasi atau Invoice non-batal dibuat.', en: 'Before Repair invoicing: confirmation is blocked until a confirmed Quotation or non-cancelled Invoice exists.' },
   'repair.toast.action_set_to_quotation': { id: 'Repair Order dikembalikan ke Quotation.', en: 'Repair Order reset to Quotation.' },
   'repair.toast.action_create_invoice': { id: 'Invoice draft berhasil dibuat dari Repair Order.', en: 'Draft invoice created from Repair Order.' },

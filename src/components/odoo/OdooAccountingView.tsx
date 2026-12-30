@@ -268,6 +268,8 @@ interface OdooAccountingViewProps {
   onUpdateProduct: (productId: number, payload: ProductFormPayload) => Promise<void>;
   onOpenNewPartner: () => void;
   onJumpToApp: (app: OdooAppKey) => void;
+  jumpInvoiceId?: number | null;
+  onConsumeJumpInvoiceId?: () => void;
 }
 
 const BANK_TILES = [
@@ -406,6 +408,8 @@ export function OdooAccountingView({
   onUpdateProduct,
   onOpenNewPartner,
   onJumpToApp,
+  jumpInvoiceId,
+  onConsumeJumpInvoiceId,
 }: OdooAccountingViewProps) {
   const { t, language } = useI18n();
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -519,6 +523,18 @@ export function OdooAccountingView({
     setEditingBankId(null);
     setEditingTaxId(null);
   }, [subMenu, data.activeCompany?.id]);
+
+  useEffect(() => {
+    if (!jumpInvoiceId) return;
+    const match = (data.invoices || []).find((inv) => inv.id === jumpInvoiceId);
+    if (match) {
+      setCreatingMoveType(null);
+      setSelectedInvId(match.id);
+      setViewMode('form');
+      setFormTab('lines');
+      onConsumeJumpInvoiceId?.();
+    }
+  }, [jumpInvoiceId, data.invoices, onConsumeJumpInvoiceId]);
 
   useEffect(() => {
     if (data.accountingConfig) {

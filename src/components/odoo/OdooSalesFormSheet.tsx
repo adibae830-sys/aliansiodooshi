@@ -157,6 +157,7 @@ interface OdooSalesFormSheetProps {
   onJumpToMo: (moId: number) => void;
   onOpenDelivery?: () => void;
   onJumpToApp: (app: OdooAppKey) => void;
+  onJumpToRepairOrder?: (repairOrderId: number) => void;
 }
 
 const COLUMN_STORAGE_KEY = 'herbamaklon_so_detail_columns_v3';
@@ -225,9 +226,11 @@ export function OdooSalesFormSheet({
   onJumpToMo,
   onOpenDelivery,
   onJumpToApp,
+  onJumpToRepairOrder,
 }: OdooSalesFormSheetProps) {
   const { t } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const isRepairSo = !isNew && Boolean(selectedSo?.sourceRepairOrderId);
   const isTradingRole =
     data.activeCompany?.companyRole === 'trading' ||
     (!isNew && selectedSo?.soScope === 'trading_customer_so');
@@ -785,7 +788,7 @@ export function OdooSalesFormSheet({
           uom: l.uom || 'Unit',
           qtyOrdered: l.kind === 'product' ? Math.max(0.01, Number(l.qty || 1)) : 0,
           unitPrice: l.kind === 'product' ? Math.max(0, Math.round(l.unitPrice || 0)) : 0,
-          taxRate: l.kind === 'product' ? Math.max(0, Math.round(l.taxRate || 0)) : 0,
+          taxRate: l.kind === 'product' ? Math.max(0, Math.round(Number(l.taxRate || 0) * 100) / 100) : 0,
         })),
     };
   };
@@ -1316,6 +1319,7 @@ export function OdooSalesFormSheet({
               )}
 
               {!isTradingRole &&
+                !isRepairSo &&
                 onCreateMoFromSo &&
                 ['confirmed', 'locked', 'in_production'].includes(selectedSo.state) &&
                 totalRemainingForMo > 0.001 && (
@@ -1341,7 +1345,7 @@ export function OdooSalesFormSheet({
                   </button>
                 )}
 
-              {!isTradingRole && onOpenDelivery && (
+              {!isTradingRole && !isRepairSo && onOpenDelivery && (
                 <button
                   type="button"
                   onClick={onOpenDelivery}
@@ -1352,7 +1356,7 @@ export function OdooSalesFormSheet({
                 </button>
               )}
 
-              {isTradingRole && onOpenDelivery && hasValidatedStep6Do && (
+              {isTradingRole && !isRepairSo && onOpenDelivery && hasValidatedStep6Do && (
                 <button
                   type="button"
                   onClick={onOpenDelivery}
@@ -1607,7 +1611,7 @@ export function OdooSalesFormSheet({
                 </button>
               )}
 
-              {hasDeliveryOrder && (
+              {hasDeliveryOrder && !isRepairSo && (
                 <button
                   type="button"
                   onClick={() => (onOpenDelivery ? onOpenDelivery() : onJumpToApp('inventory'))}
@@ -1713,18 +1717,33 @@ export function OdooSalesFormSheet({
                 {isNew ? t('sales.form.titleNew') : selectedSo?.orderNumber}
               </h2>
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                <span
-                  className={`px-2.5 py-0.5 rounded border font-semibold ${
-                    isTradingRole
-                      ? 'bg-teal-50 border-teal-200 text-teal-800'
-                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  }`}
-                >
-                  {isTradingRole
-                    ? t('sales.form.scopeTrading')
-                    : t('sales.form.scopeMaklon')}
-                </span>
-                {!isNew && selectedSo?.planningStatus && selectedSo.planningStatus !== 'not_applicable' && (
+                {isRepairSo && selectedSo?.sourceRepairOrderId ? (
+                  <button
+                    type="button"
+                    onClick={() => onJumpToRepairOrder?.(selectedSo.sourceRepairOrderId!)}
+                    className="px-2.5 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-800 font-semibold hover:bg-indigo-100 transition-colors"
+                  >
+                    {t('sales.form.scopeRepairBadge', {
+                      ref: selectedSo.customerOrderRef || `#${selectedSo.sourceRepairOrderId}`,
+                    })}
+                  </button>
+                ) : (
+                  <span
+                    className={`px-2.5 py-0.5 rounded border font-semibold ${
+                      isTradingRole
+                        ? 'bg-teal-50 border-teal-200 text-teal-800'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    }`}
+                  >
+                    {isTradingRole
+                      ? t('sales.form.scopeTrading')
+                      : t('sales.form.scopeMaklon')}
+                  </span>
+                )}
+                {!isNew &&
+                  !isRepairSo &&
+                  selectedSo?.planningStatus &&
+                  selectedSo.planningStatus !== 'not_applicable' && (
                   <span
                     className={`px-2.5 py-0.5 rounded border font-medium ${
                       selectedSo.planningStatus === 'mo_created'

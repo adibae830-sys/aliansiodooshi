@@ -11,11 +11,14 @@ import {
 import { ERROR_CODES } from './src/server/errors.ts';
 import {
   REPAIR_CONSUMPTION_LOCATION,
+  buildRepairInvoiceLineDrafts,
+  buildRepairQuotationLineDrafts,
   canConfirmBeforeRepair,
   canTransitionRepairState,
   computeRepairLineAmounts,
   computeRepairLinePrice,
   isPhysicalRepairCompany,
+  isRepairOrderEmptyForEnd,
   isRepairOrderUnderWarranty,
   isSellableRepairOutputStatus,
   normalizeRepairStateInput,
@@ -681,6 +684,131 @@ function runChecks() {
   assert.doesNotMatch(fixSql, /DELETE\s+FROM/i);
   assert.doesNotMatch(readText('src/db/bootstrap.ts'), /fix-repair-consumption/);
   console.log('PASS: Repair add-line consumption (Repair/Consumed), FG absence, inventory/moves filters & standalone SQL script');
+
+  // 10. Repair SO & Invoice line builders, pre-tax DPP convention, decimal taxRate, warranty & rounding
+  const addInputs = [
+    { id: 1, productId: 10, description: 'Seal', uom: 'Pcs', qtyDemand: 2, unitPrice: 10000, taxRate: '11.00', taxPriceInclude: false },
+    { id: 2, productId: 11, description: 'Filter', uom: 'Pcs', qtyDemand: 1, unitPrice: 111000, taxRate: '11.00', taxPriceInclude: true },
+  ];
+  const opInputs = [
+    { id: 5, productId: 20, description: 'Jasa Servis Khusus', uom: 'Lot', qty: 1, unitPrice: 100000, taxRate: '1.10', taxPriceInclude: false },
+  ];
+  const qDrafts = buildRepairQuotationLineDrafts({
+    addLines: addInputs,
+    opLines: opInputs,
+    effectiveWarranty: false,
+  });
+  assert.equal(qDrafts.length, 3, 'Must include all add parts and operations (no 1-line collapse)');
+  assert.equal(qDrafts[0].taxRate, 11);
+  assert.equal(qDrafts[0].priceSubtotal, 20000);
+  assert.equal(qDrafts[0].taxAmount, 2200);
+  assert.equal(qDrafts[0].subtotal, 22200); // SO line subtotal is tax-inclusive per erp.ts:3795
+  assert.equal(qDrafts[1].priceSubtotal, 100000);
+  assert.equal(qDrafts[1].taxAmount, 11000);
+  assert.equal(qDrafts[1].subtotal, 111000);
+  assert.equal(qDrafts[2].taxRate, 1.1, 'Decimal taxRate 1.1% must NOT be rounded to 1%');
+  assert.equal(qDrafts[2].priceSubtotal, 100000);
+  assert.equal(qDrafts[2].taxAmount, 1100);
+  assert.equal(qDrafts[2].subtotal, 101100);
+
+  // Empty billable lines must return [] (no silent 1-line fallback)
+  assert.deepEqual(
+    buildRepairQuotationLineDrafts({ addLines: [], opLines: [], effectiveWarranty: false }),
+    []
+  );
+
+  // Warranty = 0 on all lines
+  const qWarranty = buildRepairQuotationLineDrafts({
+    addLines: addInputs,
+    opLines: opInputs,
+    effectiveWarranty: true,
+  });
+  assert.equal(qWarranty.length, 3);
+  for (const l of qWarranty) {
+    assert.equal(l.unitPrice, 0);
+    assert.equal(l.priceSubtotal, 0);
+    assert.equal(l.taxAmount, 0);
+    assert.equal(l.subtotal, 0);
+  }
+
+  // Invoice line drafts: subtotal MUST be pre-tax DPP matching step6.ts!
+  const mockSoLines = qDrafts.map((d, idx) => ({
+    id: 100 + idx,
+    productId: d.productId,
+    sourceRepairLineId: d.sourceRepairLineId,
+    sourceRepairOperationId: d.sourceRepairOperationId,
+    description: d.description,
+    uom: d.uom,
+    qtyOrdered: d.qty.toFixed(2),
+    unitPrice: d.unitPrice,
+    taxRate: d.taxRate.toFixed(2),
+  }));
+  const partMap = new Map(addInputs.map((p) => [p.id, { unitPrice: p.unitPrice, taxRate: p.taxRate, taxPriceInclude: p.taxPriceInclude }]));
+  const opMap = new Map(opInputs.map((o) => [o.id, { unitPrice: o.unitPrice, taxRate: o.taxRate, taxPriceInclude: o.taxPriceInclude }]));
+  const invRes = buildRepairInvoiceLineDrafts({
+    soLines: mockSoLines,
+    partById: partMap,
+    opById: opMap,
+    effectiveWarranty: false,
+  });
+  assert.equal(invRes.lines[0].subtotal, 20000, 'invoice_lines.subtotal must be pre-tax DPP');
+  assert.equal(invRes.lines[0].taxAmount, 2200);
+  assert.equal(invRes.lines[1].subtotal, 100000, 'inclusive tax invoice_lines.subtotal must be pre-tax DPP');
+  assert.equal(invRes.lines[1].taxAmount, 11000);
+  assert.equal(invRes.lines[2].taxRate, '1.10', 'invoice_lines.taxRate must preserve decimal 1.10');
+  assert.equal(invRes.lines[2].subtotal, 100000);
+  assert.equal(invRes.lines[2].taxAmount, 1100);
+  assert.equal(invRes.totalUntaxed, 220000);
+  assert.equal(invRes.totalTax, 14300);
+  assert.equal(invRes.totalAmount, 234300);
+  assert.equal(invRes.totalAmount, invRes.totalUntaxed + invRes.totalTax);
+
+  // Warranty invoice = 0
+  const invWarranty = buildRepairInvoiceLineDrafts({
+    soLines: mockSoLines,
+    partById: partMap,
+    opById: opMap,
+    effectiveWarranty: true,
+  });
+  assert.equal(invWarranty.totalUntaxed, 0);
+  assert.equal(invWarranty.totalTax, 0);
+  assert.equal(invWarranty.totalAmount, 0);
+
+  // Whole-Rupiah rounding reconciliation check (inclusive 11% on Rp 100.001)
+  const oddIncl = computeRepairLineAmounts({
+    qty: 1,
+    unitPrice: 100001,
+    taxRate: 11,
+    priceInclude: true,
+    underWarranty: false,
+  });
+  const oddUntaxed = Math.round(oddIncl.priceSubtotal);
+  const oddTax = Math.round(oddIncl.priceTax);
+  assert.equal(oddUntaxed + oddTax, 100001, 'Rounded DPP + rounded PPN must reconcile to gross Rp 100.001');
+
+  // Empty End Repair safeguard
+  assert.equal(isRepairOrderEmptyForEnd([], []), true);
+  assert.equal(isRepairOrderEmptyForEnd([{ lineType: 'remove', qtyDemand: 1 }], []), true);
+  assert.equal(isRepairOrderEmptyForEnd([{ lineType: 'add', qtyDemand: 0 }], [{ qty: 0 }]), true);
+  assert.equal(isRepairOrderEmptyForEnd([{ lineType: 'add', qtyDemand: 1 }], []), false);
+  assert.equal(isRepairOrderEmptyForEnd([], [{ qty: 1 }]), false);
+
+  // Static guards for Repair SO flow, decimal tax_rate migration & schema
+  const erpSource = readText('src/db/erp.ts');
+  assert.match(erpSource, /so\.sourceRepairOrderId/, 'erp.ts must guard sourceRepairOrderId');
+  assert.match(erpSource, /const isRepairSo = Boolean\(so\.sourceRepairOrderId\);/);
+  assert.match(erpSource, /if \(so\.sourceRepairOrderId\) \{\s*throw new Error\(/);
+  assert.doesNotMatch(routerCode, /Math\.round\(amt\.taxRate\)/, 'repair.ts must not round decimal taxRate');
+  assert.match(routerCode, /err\.repair\.noBillableLines/);
+  assert.match(routerCode, /err\.repair\.emptyEndWarning/);
+  assert.match(routerCode, /state: 'confirmed',\s*planningStatus: 'not_applicable'/);
+  const schemaCode = readText('src/db/schema.ts');
+  assert.equal((schemaCode.match(/taxRate: numeric\('tax_rate', \{ precision: 5, scale: 2 \}\)/g) || []).length, 4, 'sales_order_lines, invoice_lines, repair_order_lines, repair_order_operations must all use numeric(5,2)');
+  const mig031 = readText('src/db/migrations/031_decimal_tax_rate.sql');
+  assert.match(mig031, /ALTER TABLE sales_order_lines/);
+  assert.match(mig031, /ALTER TABLE invoice_lines/);
+  assert.match(mig031, /NUMERIC\(5, 2\)/);
+  console.log('PASS: Repair SO/InvoiceDPP convention, decimal taxRate, no 1-line fallback, Opsi A auto-confirm, empty-end guard & migration 031');
 
   console.log('ALL REPAIR CHECKS PASSED');
 }

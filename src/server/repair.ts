@@ -210,6 +210,177 @@ export function computeRepairLineAmounts(params: {
   };
 }
 
+export interface RepairBillablePartInput {
+  id: number;
+  productId: number;
+  description?: string | null;
+  notes?: string | null;
+  productName?: string | null;
+  uom?: string | null;
+  qtyDemand: number | string | null;
+  unitPrice: number | string | null;
+  taxRate?: number | string | null;
+  taxPriceInclude?: boolean | null;
+}
+
+export interface RepairBillableOperationInput {
+  id: number;
+  productId: number;
+  description?: string | null;
+  productName?: string | null;
+  uom?: string | null;
+  qty: number | string | null;
+  unitPrice: number | string | null;
+  taxRate?: number | string | null;
+  taxPriceInclude?: boolean | null;
+}
+
+export interface RepairQuotationLineDraft {
+  productId: number;
+  sourceRepairLineId: number | null;
+  sourceRepairOperationId: number | null;
+  description: string;
+  uom: string;
+  qty: number;
+  unitPrice: number;
+  taxRate: number;
+  priceSubtotal: number;
+  taxAmount: number;
+  subtotal: number; // tax-inclusive total matching sales_order_lines convention in erp.ts
+}
+
+export function buildRepairQuotationLineDrafts(params: {
+  addLines: RepairBillablePartInput[];
+  opLines: RepairBillableOperationInput[];
+  effectiveWarranty: boolean;
+}): RepairQuotationLineDraft[] {
+  const lineDrafts: RepairQuotationLineDraft[] = [];
+
+  for (const l of params.addLines) {
+    const qty = Number(l.qtyDemand || 1);
+    const amt = computeRepairLineAmounts({
+      qty,
+      unitPrice: l.unitPrice,
+      taxRate: l.taxRate,
+      priceInclude: l.taxPriceInclude,
+      underWarranty: params.effectiveWarranty,
+    });
+    lineDrafts.push({
+      productId: l.productId,
+      sourceRepairLineId: l.id,
+      sourceRepairOperationId: null,
+      description: l.description || l.notes || l.productName || 'Repair Part',
+      uom: l.uom || 'Unit',
+      qty,
+      unitPrice: Math.round(amt.unitPrice),
+      taxRate: amt.taxRate,
+      priceSubtotal: Math.round(amt.priceSubtotal),
+      taxAmount: Math.round(amt.priceTax),
+      subtotal: Math.round(amt.priceTotal),
+    });
+  }
+
+  for (const op of params.opLines) {
+    const qty = Number(op.qty || 1);
+    const amt = computeRepairLineAmounts({
+      qty,
+      unitPrice: op.unitPrice,
+      taxRate: op.taxRate,
+      priceInclude: op.taxPriceInclude,
+      underWarranty: params.effectiveWarranty,
+    });
+    lineDrafts.push({
+      productId: op.productId,
+      sourceRepairLineId: null,
+      sourceRepairOperationId: op.id,
+      description: op.description || op.productName || 'Repair Operation',
+      uom: op.uom || 'Unit',
+      qty,
+      unitPrice: Math.round(amt.unitPrice),
+      taxRate: amt.taxRate,
+      priceSubtotal: Math.round(amt.priceSubtotal),
+      taxAmount: Math.round(amt.priceTax),
+      subtotal: Math.round(amt.priceTotal),
+    });
+  }
+
+  return lineDrafts;
+}
+
+export interface RepairInvoiceLineDraft {
+  lineOrder: number;
+  productId: number | null;
+  soLineId: number;
+  description: string;
+  uom: string;
+  qty: string;
+  unitPrice: number;
+  taxRate: string;
+  taxAmount: number;
+  subtotal: number; // pre-tax (DPP) matching invoice_lines convention in step6.ts
+}
+
+export function buildRepairInvoiceLineDrafts(params: {
+  soLines: Array<{
+    id: number;
+    productId: number | null;
+    sourceRepairLineId: number | null;
+    sourceRepairOperationId: number | null;
+    description: string;
+    uom: string;
+    qtyOrdered: number | string | null;
+    unitPrice: number | string | null;
+    taxRate: number | string | null;
+  }>;
+  partById: Map<number, { unitPrice: number | string | null; taxRate: number | string | null; taxPriceInclude: boolean | null }>;
+  opById: Map<number, { unitPrice: number | string | null; taxRate: number | string | null; taxPriceInclude: boolean | null }>;
+  effectiveWarranty: boolean;
+}): {
+  lines: RepairInvoiceLineDraft[];
+  totalUntaxed: number;
+  totalTax: number;
+  totalAmount: number;
+} {
+  const lines: RepairInvoiceLineDraft[] = params.soLines.map((sl, idx) => {
+    const srcPart = sl.sourceRepairLineId ? params.partById.get(sl.sourceRepairLineId) : undefined;
+    const srcOp = sl.sourceRepairOperationId ? params.opById.get(sl.sourceRepairOperationId) : undefined;
+    const amt = computeRepairLineAmounts({
+      qty: Number(sl.qtyOrdered || 1),
+      unitPrice: srcPart ? srcPart.unitPrice : srcOp ? srcOp.unitPrice : sl.unitPrice,
+      taxRate: srcPart ? srcPart.taxRate : srcOp ? srcOp.taxRate : sl.taxRate,
+      priceInclude: srcPart ? srcPart.taxPriceInclude : srcOp ? srcOp.taxPriceInclude : false,
+      underWarranty: params.effectiveWarranty,
+    });
+    const lineUntaxed = Math.round(amt.priceSubtotal);
+    const lineTax = Math.round(amt.priceTax);
+    return {
+      lineOrder: idx + 1,
+      productId: sl.productId,
+      soLineId: sl.id,
+      description: sl.description,
+      uom: sl.uom,
+      qty: Number(sl.qtyOrdered || 1).toFixed(2),
+      unitPrice: Math.round(amt.unitPrice),
+      taxRate: amt.taxRate.toFixed(2),
+      taxAmount: lineTax,
+      subtotal: lineUntaxed,
+    };
+  });
+  const totalUntaxed = lines.reduce((s, l) => s + l.subtotal, 0);
+  const totalTax = lines.reduce((s, l) => s + l.taxAmount, 0);
+  const totalAmount = totalUntaxed + totalTax;
+  return { lines, totalUntaxed, totalTax, totalAmount };
+}
+
+export function isRepairOrderEmptyForEnd(
+  lines: Array<{ lineType: string; qtyDemand: number | string | null }>,
+  operations: Array<{ qty: number | string | null }>
+): boolean {
+  const hasAdd = lines.some((l) => l.lineType === 'add' && Number(l.qtyDemand || 0) > 0);
+  const hasOp = operations.some((o) => Number(o.qty || 0) > 0);
+  return !hasAdd && !hasOp;
+}
+
 export function summarizeRepairTotals(
   partLines: Array<{
     lineType: string;
@@ -892,97 +1063,25 @@ async function createQuotationFromRepairInTx(
     .where(eq(repairOrderOperations.repairOrderId, ro.id))
     .orderBy(asc(repairOrderOperations.id));
 
-  const [mainProd] = await tx
-    .select({ id: products.id, name: products.name, uom: products.uom, salePrice: products.salePrice })
-    .from(products)
-    .where(eq(products.id, ro.productId))
-    .limit(1);
-
   const orderDate = todayDate();
   const fiscalYear = Number(orderDate.slice(0, 4)) || new Date().getFullYear();
   const orderNumber = await getNextCompanySequence(tx, companyId, 'SO', fiscalYear);
   const soScope = companyRole === 'trading' ? 'trading_customer_so' : 'shi_maklon_service';
 
   const mainQty = Number(ro.qty || 1);
-  const lineDrafts: Array<{
-    productId: number;
-    sourceRepairLineId: number | null;
-    sourceRepairOperationId: number | null;
-    description: string;
-    uom: string;
-    qty: number;
-    unitPrice: number;
-    taxRate: number;
-    taxAmount: number;
-    subtotal: number;
-  }> = [];
+  const lineDrafts = buildRepairQuotationLineDrafts({
+    addLines,
+    opLines,
+    effectiveWarranty,
+  });
 
-  for (const l of addLines) {
-    const qty = Number(l.qtyDemand || 1);
-    const amt = computeRepairLineAmounts({
-      qty,
-      unitPrice: l.unitPrice,
-      taxRate: l.taxRate,
-      priceInclude: l.taxPriceInclude,
-      underWarranty: effectiveWarranty,
-    });
-    lineDrafts.push({
-      productId: l.productId,
-      sourceRepairLineId: l.id,
-      sourceRepairOperationId: null,
-      description: l.description || l.notes || l.productName || 'Repair Part',
-      uom: l.uom || 'Unit',
-      qty,
-      unitPrice: Math.round(amt.unitPrice),
-      taxRate: Math.round(amt.taxRate),
-      taxAmount: Math.round(amt.priceTax),
-      subtotal: Math.round(amt.priceTotal),
-    });
-  }
-
-  for (const op of opLines) {
-    const qty = Number(op.qty || 1);
-    const amt = computeRepairLineAmounts({
-      qty,
-      unitPrice: op.unitPrice,
-      taxRate: op.taxRate,
-      priceInclude: op.taxPriceInclude,
-      underWarranty: effectiveWarranty,
-    });
-    lineDrafts.push({
-      productId: op.productId,
-      sourceRepairLineId: null,
-      sourceRepairOperationId: op.id,
-      description: op.description || op.productName || 'Repair Operation',
-      uom: op.uom || 'Unit',
-      qty,
-      unitPrice: Math.round(amt.unitPrice),
-      taxRate: Math.round(amt.taxRate),
-      taxAmount: Math.round(amt.priceTax),
-      subtotal: Math.round(amt.priceTotal),
-    });
-  }
-
-  if (lineDrafts.length === 0 && mainProd) {
-    const amt = computeRepairLineAmounts({
-      qty: mainQty,
-      unitPrice: mainProd.salePrice ?? 0,
-      taxRate: 0,
-      priceInclude: false,
-      underWarranty: effectiveWarranty,
-    });
-    lineDrafts.push({
-      productId: mainProd.id,
-      sourceRepairLineId: null,
-      sourceRepairOperationId: null,
-      description: ro.description || `Repair: ${mainProd.name} (${ro.repairNumber})`,
-      uom: mainProd.uom || ro.uom || 'Unit',
-      qty: mainQty,
-      unitPrice: Math.round(amt.unitPrice),
-      taxRate: 0,
-      taxAmount: 0,
-      subtotal: Math.round(amt.priceTotal),
-    });
+  if (lineDrafts.length === 0) {
+    throw appError(
+      'err.repair.noBillableLines',
+      undefined,
+      'Tidak ada baris yang dapat ditagih. Tambahkan minimal 1 baris Part (Add) atau Operations terlebih dahulu.',
+      { status: 400 }
+    );
   }
 
   const totalAmount = lineDrafts.reduce((sum, l) => sum + l.subtotal, 0);
@@ -1038,7 +1137,7 @@ async function createQuotationFromRepairInTx(
               qtyDelivered: '0.00',
               qtyInvoiced: '0.00',
               unitPrice: l.unitPrice,
-              taxRate: l.taxRate,
+              taxRate: l.taxRate.toFixed(2),
               subtotal: l.subtotal,
             }))
           )
@@ -3454,6 +3553,20 @@ export function createRepairRouter(): Router {
             .from(repairOrderLines)
             .where(eq(repairOrderLines.repairOrderId, ro.id))
             .orderBy(asc(repairOrderLines.id));
+          const operations = await tx
+            .select({ id: repairOrderOperations.id, qty: repairOrderOperations.qty })
+            .from(repairOrderOperations)
+            .where(eq(repairOrderOperations.repairOrderId, ro.id));
+
+          const confirmEmpty = Boolean((req.body as { confirmEmpty?: boolean } | undefined)?.confirmEmpty);
+          if (!confirmEmpty && isRepairOrderEmptyForEnd(lines, operations)) {
+            throw appError(
+              'err.repair.emptyEndWarning',
+              undefined,
+              'Repair Order ini belum memiliki baris Parts (Add) maupun Operations. Tambahkan baris yang dipakai terlebih dahulu, atau konfirmasi jika memang selesai tanpa pemakaian bahan/jasa.',
+              { status: 400 }
+            );
+          }
 
           const allLineProdIds = Array.from(new Set(lines.map((l) => l.productId)));
           const existingLotsForCheck =
@@ -4124,6 +4237,7 @@ export function createRepairRouter(): Router {
           let activeRo = ro;
           let soId = ro.quotationSoId;
           let soNumber = '';
+          let soState = 'draft';
           if (!soId) {
             const qRes = await createQuotationFromRepairInTx(
               tx,
@@ -4135,6 +4249,7 @@ export function createRepairRouter(): Router {
             activeRo = qRes.repairOrder;
             soId = qRes.quotation.id;
             soNumber = qRes.quotation.orderNumber;
+            soState = qRes.quotation.state;
           } else {
             const [existingInv] = await tx
               .select({ id: invoices.id })
@@ -4145,11 +4260,23 @@ export function createRepairRouter(): Router {
               throw appError('err.repair.invoiceAlreadyExists', undefined, 'Invoice untuk Repair Order ini sudah pernah dibuat.', { status: 409 });
             }
             const [foundSo] = await tx
-              .select({ orderNumber: salesOrders.orderNumber })
+              .select({ orderNumber: salesOrders.orderNumber, state: salesOrders.state })
               .from(salesOrders)
               .where(eq(salesOrders.id, soId))
               .limit(1);
             soNumber = foundSo?.orderNumber ?? '';
+            soState = foundSo?.state ?? 'draft';
+          }
+
+          // Opsi A: auto-confirm Repair SO internally without triggering ready_for_mo or MO drafting
+          if (soState === 'draft') {
+            await tx
+              .update(salesOrders)
+              .set({
+                state: 'confirmed',
+                planningStatus: 'not_applicable',
+              })
+              .where(eq(salesOrders.id, soId));
           }
 
           const effectiveWarranty = isRepairOrderUnderWarranty({
@@ -4175,32 +4302,12 @@ export function createRepairRouter(): Router {
           const partById = new Map(partRows.map((p) => [p.id, p]));
           const opById = new Map(opRows.map((o) => [o.id, o]));
 
-          const invLinesDraft = soLines.map((sl, idx) => {
-            const srcPart = sl.sourceRepairLineId ? partById.get(sl.sourceRepairLineId) : undefined;
-            const srcOp = sl.sourceRepairOperationId ? opById.get(sl.sourceRepairOperationId) : undefined;
-            const amt = computeRepairLineAmounts({
-              qty: Number(sl.qtyOrdered || 1),
-              unitPrice: srcPart ? srcPart.unitPrice : srcOp ? srcOp.unitPrice : sl.unitPrice,
-              taxRate: srcPart ? srcPart.taxRate : srcOp ? srcOp.taxRate : sl.taxRate,
-              priceInclude: srcPart ? srcPart.taxPriceInclude : srcOp ? srcOp.taxPriceInclude : false,
-              underWarranty: effectiveWarranty,
-            });
-            return {
-              lineOrder: idx + 1,
-              productId: sl.productId,
-              soLineId: sl.id,
-              description: sl.description,
-              uom: sl.uom,
-              qty: Number(sl.qtyOrdered || 1).toFixed(2),
-              unitPrice: Math.round(amt.unitPrice),
-              taxRate: Math.round(amt.taxRate),
-              taxAmount: Math.round(amt.priceTax),
-              subtotal: Math.round(amt.priceTotal),
-            };
+          const { lines: invLinesDraft, totalTax, totalAmount } = buildRepairInvoiceLineDrafts({
+            soLines,
+            partById,
+            opById,
+            effectiveWarranty,
           });
-
-          const totalAmount = invLinesDraft.reduce((s, l) => s + l.subtotal, 0);
-          const totalTax = invLinesDraft.reduce((s, l) => s + l.taxAmount, 0);
           const dueDate = addDays(todayDate(), 30);
           const fiscalYear = Number(todayDate().slice(0, 4)) || new Date().getFullYear();
           const invoiceNumber = await getNextCompanySequence(tx, companyId, 'INV', fiscalYear);

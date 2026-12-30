@@ -72,6 +72,9 @@ export interface OdooRepairViewProps {
   getToken: () => Promise<string | null>;
   onToast: (type: 'ok' | 'err', text: string) => void;
   onJumpToSalesOrder?: (soId: number) => void;
+  onJumpToInvoice?: (invoiceId: number) => void;
+  jumpRepairId?: number | null;
+  onConsumeJumpRepairId?: () => void;
 }
 
 function todayIso(): string {
@@ -83,6 +86,9 @@ export function OdooRepairView({
   getToken,
   onToast,
   onJumpToSalesOrder,
+  onJumpToInvoice,
+  jumpRepairId,
+  onConsumeJumpRepairId,
 }: OdooRepairViewProps) {
   const { t, language } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
@@ -177,35 +183,46 @@ export function OdooRepairView({
     void loadDetail(id);
   };
 
-  const handleSaveForm = async (payload: RepairFormSavePayload) => {
+  useEffect(() => {
+    if (!jumpRepairId) return;
+    setIsNewForm(false);
+    setMode('form');
+    void loadDetail(jumpRepairId);
+    onConsumeJumpRepairId?.();
+  }, [jumpRepairId, loadDetail, onConsumeJumpRepairId]);
+
+  const handleSaveForm = async (payload: RepairFormSavePayload): Promise<boolean> => {
     setBusyAction('save');
     try {
       if (isNewForm) {
-        const created = await apiRequest<{ id: number }>('/api/repair', getToken, {
+        const created = await apiRequest<{ id: number }>('/api/repair', getTokenRef.current, {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        onToast('ok', t('repair.toast.saved'));
+        onToastRef.current('ok', tRef.current('repair.toast.saved'));
         setIsNewForm(false);
         await Promise.all([loadList(), loadDetail(created.id)]);
       } else if (selectedDetail) {
-        await apiRequest(`/api/repair/${selectedDetail.id}`, getToken, {
+        await apiRequest(`/api/repair/${selectedDetail.id}`, getTokenRef.current, {
           method: 'PATCH',
           body: JSON.stringify(payload),
         });
-        onToast('ok', t('repair.toast.saved'));
+        onToastRef.current('ok', tRef.current('repair.toast.saved'));
         await Promise.all([loadList(), loadDetail(selectedDetail.id)]);
       }
+      return true;
     } catch (err) {
-      onToast('err', translateApiError(err, t, t('repair.toast.saveErr')));
+      onToastRef.current('err', translateApiError(err, tRef.current, tRef.current('repair.toast.saveErr')));
+      return false;
     } finally {
       setBusyAction(null);
     }
   };
 
   const handleWorkflowAction = async (
-    action: RepairWorkflowAction
-  ): Promise<{ ok: boolean; code?: string; message?: string }> => {
+    action: RepairWorkflowAction,
+    options?: { confirmEmpty?: boolean }
+  ): Promise<{ ok: boolean; code?: string; message?: string; invoiceId?: number }> => {
     if (!selectedDetail) return { ok: false };
     setBusyAction(action);
     const pathMap: Record<RepairWorkflowAction, string> = {
@@ -218,12 +235,24 @@ export function OdooRepairView({
       create_invoice: 'create-invoice',
     };
     try {
-      await apiRequest(`/api/repair/${selectedDetail.id}/${pathMap[action]}`, getTokenRef.current, {
-        method: 'POST',
-      });
+      const bodyPayload =
+        action === 'end' && options?.confirmEmpty
+          ? JSON.stringify({ confirmEmpty: true })
+          : undefined;
+      const res = await apiRequest<{ invoice?: { id: number } }>(
+        `/api/repair/${selectedDetail.id}/${pathMap[action]}`,
+        getTokenRef.current,
+        {
+          method: 'POST',
+          ...(bodyPayload ? { body: bodyPayload } : {}),
+        }
+      );
       onToastRef.current('ok', tRef.current(`repair.toast.action_${action}`));
       await Promise.all([loadList(), loadDetail(selectedDetail.id)]);
-      return { ok: true };
+      if (action === 'create_invoice' && res?.invoice?.id && onJumpToInvoice) {
+        onJumpToInvoice(res.invoice.id);
+      }
+      return { ok: true, invoiceId: res?.invoice?.id };
     } catch (err) {
       const msg = translateApiError(err, tRef.current, tRef.current('repair.toast.saveErr'));
       onToastRef.current('err', msg);
@@ -570,6 +599,7 @@ export function OdooRepairView({
         onLoadMessages={handleLoadMessages}
         onCreateMessage={handleCreateMessage}
         onJumpToSalesOrder={onJumpToSalesOrder}
+        onJumpToInvoice={onJumpToInvoice}
       />
     );
   }

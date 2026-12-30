@@ -377,4 +377,40 @@ check('Parts Dest. Location for add rows is read-only Repair/Consumed while remo
   assert.match(repairForm, /line\.lineType === 'add' \?\s*\(\s*<input[\s\S]{0,180}readOnly[\s\S]{0,120}value=\{REPAIR_CONSUMPTION_LOCATION\}/);
 });
 
+check('Auto-save runs before ALL Repair workflow actions including Parts/Operations changes', () => {
+  assert.ok(repairForm.includes('savedSnapshotRef'), 'Form should track saved snapshot ref');
+  assert.ok(repairForm.includes('const isDirty ='), 'Form should compute isDirty');
+  assert.ok(repairForm.includes('const runWithAutoSave ='), 'Form should wrap workflow actions with runWithAutoSave');
+  for (const act of ['confirm', 'start', 'end', 'create_quotation', 'create_invoice', 'set_to_quotation', 'cancel']) {
+    assert.ok(repairForm.includes(`runWithAutoSave('${act}'`), `Action '${act}' must go through runWithAutoSave`);
+  }
+  assert.ok(repairForm.includes('showEmptyEndModal'), 'Form should show confirmation modal on emptyEndWarning');
+  assert.ok(repairForm.includes('err.repair.emptyEndWarning'), 'Form should handle err.repair.emptyEndWarning');
+  assert.ok(repairForm.includes('confirmEmpty: true'), 'Confirmed empty end should pass confirmEmpty: true');
+  assert.ok(repairView.includes('confirmEmpty'), 'OdooRepairView should forward confirmEmpty to API');
+  assert.ok(repairView.includes("action === 'create_invoice' && res?.invoice?.id && onJumpToInvoice"), 'Create Invoice should jump straight to draft invoice');
+  assert.ok(repairForm.includes('repair.smart.invoiceSingle'), 'Smart button should show single invoice number');
+});
+
+check('Sales UI hides MO/DI/DO buttons and shows Repair origin badge + multi-item count', () => {
+  const salesForm = read('src/components/odoo/OdooSalesFormSheet.tsx');
+  const salesView = read('src/components/odoo/OdooSalesView.tsx');
+  const acctView = read('src/components/odoo/OdooAccountingView.tsx');
+
+  assert.ok(salesForm.includes('const isRepairSo = !isNew && Boolean(selectedSo?.sourceRepairOrderId);'));
+  assert.ok(salesForm.includes('!isRepairSo &&'), 'Sales form must gate MO/DI/DO/delivery behind !isRepairSo');
+  assert.ok(salesForm.includes('sales.form.scopeRepairBadge'), 'Sales form must render Repair origin badge');
+  assert.ok(salesForm.includes('onJumpToRepairOrder?.(selectedSo.sourceRepairOrderId!)'), 'Repair badge must link back to RO');
+  assert.doesNotMatch(salesForm, /Math\.round\(l\.taxRate \|\| 0\)/, 'Sales form must preserve decimal taxRate');
+
+  assert.ok(salesView.includes('productLineCountBySoId'), 'Sales list/kanban must track line count per SO');
+  assert.ok(salesView.includes('sales.view.multiItemsCount'), 'Sales list/kanban must indicate multi-item SOs');
+  assert.ok(salesView.includes('sales.form.scopeRepairBadge'), 'Sales list/kanban must show Repair origin badge');
+
+  assert.ok(acctView.includes('jumpInvoiceId?: number | null;'), 'OdooAccountingView must accept jumpInvoiceId');
+  assert.ok(appTsx.includes('onJumpToInvoice='), 'App.tsx must wire onJumpToInvoice to OdooRepairView');
+  assert.ok(appTsx.includes('onJumpToRepairOrder='), 'App.tsx must wire onJumpToRepairOrder to OdooSalesView');
+  assert.ok(appTsx.includes('jumpInvoiceId={jumpInvoiceId}'), 'App.tsx must pass jumpInvoiceId to OdooAccountingView');
+});
+
 console.log(`\nALL ${passed} REPAIR UI CHECKS PASSED`);

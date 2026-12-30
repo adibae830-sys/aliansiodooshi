@@ -990,6 +990,8 @@ export default function App() {
   const [jumpMoId, setJumpMoId] = useState<number | null>(null);
   const [jumpSoId, setJumpSoId] = useState<number | null>(null);
   const [jumpPoId, setJumpPoId] = useState<number | null>(null);
+  const [jumpInvoiceId, setJumpInvoiceId] = useState<number | null>(null);
+  const [jumpRepairId, setJumpRepairId] = useState<number | null>(null);
   const [jumpInventoryMoId, setJumpInventoryMoId] = useState<number | null>(null);
   const [jumpPurchaseMoId, setJumpPurchaseMoId] = useState<number | null>(null);
   const [jumpReceiptSearch, setJumpReceiptSearch] = useState<string | null>(null);
@@ -3159,6 +3161,16 @@ export default function App() {
               onNotify={showToast}
               jumpSoId={jumpSoId}
               onConsumeJumpSoId={() => setJumpSoId(null)}
+              onJumpToRepairOrder={(repairOrderId) => {
+                if (!canAccessApp('repair')) {
+                  showToast('err', translate(activePreferences.language, 'toast.accessDeniedApp'));
+                  return;
+                }
+                setJumpRepairId(repairOrderId);
+                setActiveApp('repair');
+                setLastApp('repair');
+                setOpenDropdownId(null);
+              }}
               onCreateMaklonPoFromSo={async (soId, payload) => {
                 const busyKey = `maklon-po-${soId}`;
                 setBusyId(busyKey);
@@ -5320,6 +5332,8 @@ export default function App() {
               onUpdateProduct={handleUpdateProduct}
               onOpenNewPartner={() => setModal({ type: 'new_partner' })}
               onJumpToApp={selectApp}
+              jumpInvoiceId={jumpInvoiceId}
+              onConsumeJumpInvoiceId={() => setJumpInvoiceId(null)}
             />
           )}
 
@@ -5350,6 +5364,20 @@ export default function App() {
                 setLastApp('sales');
                 setOpenDropdownId(null);
               }}
+              onJumpToInvoice={(invoiceId) => {
+                if (!canAccessApp('invoicing')) {
+                  showToast('err', translate(activePreferences.language, 'toast.accessDeniedApp'));
+                  return;
+                }
+                setJumpInvoiceId(invoiceId);
+                setSubMenuMap((prev) => ({ ...prev, invoicing: 'customer_invoices' }));
+                setActiveApp('invoicing');
+                setLastApp('invoicing');
+                setOpenDropdownId(null);
+                refreshAfterMutation({ tables: REFRESH_SETS.invoiceDraft });
+              }}
+              jumpRepairId={jumpRepairId}
+              onConsumeJumpRepairId={() => setJumpRepairId(null)}
             />
           )}
 

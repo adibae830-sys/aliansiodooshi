@@ -130,10 +130,11 @@ interface OdooRepairFormSheetProps {
   lookups: RepairLookupsPayload;
   settings: RepairSettingsPayload | null;
   onBack: () => void;
-  onSave: (payload: RepairFormSavePayload) => Promise<void>;
+  onSave: (payload: RepairFormSavePayload) => Promise<boolean | void>;
   onAction: (
-    action: RepairWorkflowAction
-  ) => Promise<{ ok: boolean; code?: string; message?: string } | void>;
+    action: RepairWorkflowAction,
+    options?: { confirmEmpty?: boolean }
+  ) => Promise<{ ok: boolean; code?: string; message?: string; invoiceId?: number } | void>;
   onPrintPdf: () => Promise<void>;
   onDelete: () => Promise<void>;
   onLoadMessages: (repairId: number) => Promise<RepairMessageRow[]>;
@@ -142,6 +143,7 @@ interface OdooRepairFormSheetProps {
     payload: { type: 'message' | 'note' | 'activity'; body: string }
   ) => Promise<RepairMessageRow | null>;
   onJumpToSalesOrder?: (soId: number) => void;
+  onJumpToInvoice?: (invoiceId: number) => void;
 }
 
 const STATUS_FLOW: RepairState[] = [
@@ -176,17 +178,20 @@ export function OdooRepairFormSheet({
   onLoadMessages,
   onCreateMessage,
   onJumpToSalesOrder,
+  onJumpToInvoice,
 }: OdooRepairFormSheetProps) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'parts' | 'operations' | 'notes' | 'quotation_notes'>('parts');
   const [showMovesModal, setShowMovesModal] = useState(false);
   const [showInvoicesModal, setShowInvoicesModal] = useState(false);
   const [showShortageModal, setShowShortageModal] = useState(false);
+  const [showEmptyEndModal, setShowEmptyEndModal] = useState(false);
   const [showPrintMenu, setShowPrintMenu] = useState(false);
   const [showActionMenu, setShowActionMenu] = useState(false);
   const [showExtraLocations, setShowExtraLocations] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [highlightMissingLot, setHighlightMissingLot] = useState<boolean>(false);
+  const savedSnapshotRef = useRef<string>('');
 
   const printMenuRef = useRef<HTMLDivElement>(null);
   const actionMenuRef = useRef<HTMLDivElement>(null);
@@ -302,6 +307,59 @@ export function OdooRepairFormSheet({
       setQuotationNotes(detail.quotationNotes || '');
       setLines(detail.lines || []);
       setOperations(detail.operations || []);
+      savedSnapshotRef.current = JSON.stringify({
+        description: (detail.description || '').trim(),
+        partnerId: detail.partnerId ? String(detail.partnerId) : '',
+        deliveryAddress: (detail.deliveryAddress || '').trim(),
+        invoiceAddress: (detail.invoiceAddress || '').trim(),
+        productId: String(detail.productId),
+        lotId: detail.lotId ? String(detail.lotId) : '',
+        lotNumber: (detail.lotNumber || '').trim(),
+        expiryDate: (detail.expiryDate || '').trim(),
+        qty: Number(detail.qty || 1),
+        uom: (detail.uom || 'Unit').trim(),
+        priority: detail.priority || 'normal',
+        underWarranty: Boolean(detail.underWarranty),
+        warrantyExpiryDate: (detail.warrantyExpiryDate || '').trim(),
+        invoiceMethod: (detail.invoiceMethod as RepairInvoiceMethod) || 'none',
+        pricelistId: detail.pricelistId ? String(detail.pricelistId) : '',
+        scheduledDate: detail.scheduledDate || todayIso(),
+        tags: (detail.tags || '').trim(),
+        responsibleUserId: detail.responsibleUserId ? String(detail.responsibleUserId) : '',
+        sourceCustomerDoId: detail.sourceCustomerDoId ? String(detail.sourceCustomerDoId) : '',
+        productSrcLocation: detail.productSrcLocation || 'WH-SHI/Quarantine',
+        productDestLocation: detail.productDestLocation || 'WH-SHI/FG',
+        partsSrcLocation: detail.partsSrcLocation || 'WH-SHI/RM',
+        removedLocation: detail.removedLocation || 'WH-SHI/Repair-Removed',
+        recycleLocation: detail.recycleLocation || 'WH-SHI/Repair-Recycle',
+        diagnosis: (detail.diagnosis || '').trim(),
+        internalNotes: (detail.internalNotes || '').trim(),
+        quotationNotes: (detail.quotationNotes || '').trim(),
+        lines: (detail.lines || []).map((l) => ({
+          lineType: l.lineType,
+          productId: l.productId,
+          description: (l.description || '').trim(),
+          lotId: l.lotId || null,
+          lotNumber: (l.lotNumber || '').trim(),
+          expiryDate: (l.expiryDate || '').trim(),
+          qtyDemand: Number(l.qtyDemand || 1),
+          uom: (l.uom || 'Unit').trim(),
+          srcLocation: (l.srcLocation || '').trim(),
+          destLocation: (l.destLocation || '').trim(),
+          unitCost: Math.round(Number(l.unitCost || 0)),
+          unitPrice: Number(l.unitPrice || 0),
+          taxId: l.taxId || null,
+          notes: (l.notes || '').trim(),
+        })),
+        operations: (detail.operations || []).map((op) => ({
+          productId: op.productId,
+          description: (op.description || '').trim(),
+          qty: Number(op.qty || 1),
+          uom: (op.uom || 'Unit').trim(),
+          unitPrice: Number(op.unitPrice || 0),
+          taxId: op.taxId || null,
+        })),
+      });
     }
   }, [isNew, detail, settings, currentUserId]);
 
@@ -567,21 +625,111 @@ export function OdooRepairFormSheet({
     setOperations((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const handleSaveClick = async () => {
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        description: description.trim(),
+        partnerId,
+        deliveryAddress: deliveryAddress.trim(),
+        invoiceAddress: invoiceAddress.trim(),
+        productId,
+        lotId,
+        lotNumber: lotNumber.trim(),
+        expiryDate: expiryDate.trim(),
+        qty: Number(qty || 1),
+        uom: (uom || 'Unit').trim(),
+        priority,
+        underWarranty,
+        warrantyExpiryDate: warrantyExpiryDate.trim(),
+        invoiceMethod,
+        pricelistId,
+        scheduledDate: scheduledDate || todayIso(),
+        tags: tags.trim(),
+        responsibleUserId,
+        sourceCustomerDoId,
+        productSrcLocation,
+        productDestLocation,
+        partsSrcLocation,
+        removedLocation,
+        recycleLocation,
+        diagnosis: diagnosis.trim(),
+        internalNotes: internalNotes.trim(),
+        quotationNotes: quotationNotes.trim(),
+        lines: lines.map((l) => ({
+          lineType: l.lineType,
+          productId: l.productId,
+          description: (l.description || '').trim(),
+          lotId: l.lotId || null,
+          lotNumber: (l.lotNumber || '').trim(),
+          expiryDate: (l.expiryDate || '').trim(),
+          qtyDemand: Number(l.qtyDemand || 1),
+          uom: (l.uom || 'Unit').trim(),
+          srcLocation: (l.srcLocation || '').trim(),
+          destLocation: (l.destLocation || '').trim(),
+          unitCost: Math.round(Number(l.unitCost || 0)),
+          unitPrice: Number(l.unitPrice || 0),
+          taxId: l.taxId || null,
+          notes: (l.notes || '').trim(),
+        })),
+        operations: operations.map((op) => ({
+          productId: op.productId,
+          description: (op.description || '').trim(),
+          qty: Number(op.qty || 1),
+          uom: (op.uom || 'Unit').trim(),
+          unitPrice: Number(op.unitPrice || 0),
+          taxId: op.taxId || null,
+        })),
+      }),
+    [
+      description,
+      partnerId,
+      deliveryAddress,
+      invoiceAddress,
+      productId,
+      lotId,
+      lotNumber,
+      expiryDate,
+      qty,
+      uom,
+      priority,
+      underWarranty,
+      warrantyExpiryDate,
+      invoiceMethod,
+      pricelistId,
+      scheduledDate,
+      tags,
+      responsibleUserId,
+      sourceCustomerDoId,
+      productSrcLocation,
+      productDestLocation,
+      partsSrcLocation,
+      removedLocation,
+      recycleLocation,
+      diagnosis,
+      internalNotes,
+      quotationNotes,
+      lines,
+      operations,
+    ]
+  );
+
+  const isDirty = !isNew && isEditable && Boolean(savedSnapshotRef.current) && currentSnapshot !== savedSnapshotRef.current;
+
+  const performSave = async (): Promise<boolean> => {
     setFormError(null);
     const parsedProdId = Number(productId);
     if (!parsedProdId) {
       setFormError(t('repair.err.productRequired'));
-      return;
+      return false;
     }
     const parsedQty = Number(qty);
     if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
       setFormError(t('repair.err.qtyPositive'));
-      return;
+      return false;
     }
     if (selectedProduct?.requiresLot && !lotId && !lotNumber.trim()) {
       setFormError(t('repair.err.lotRequiredForProduct'));
-      return;
+      return false;
     }
 
     const validLines = lines
@@ -617,7 +765,7 @@ export function OdooRepairFormSheet({
         taxId: op.taxId || null,
       }));
 
-    await onSave({
+    const res = await onSave({
       description: description.trim() || null,
       partnerId: partnerId ? Number(partnerId) : null,
       deliveryAddress: deliveryAddress.trim() || null,
@@ -649,6 +797,32 @@ export function OdooRepairFormSheet({
       lines: validLines,
       operations: validOperations,
     });
+    if (res === false) {
+      return false;
+    }
+    savedSnapshotRef.current = currentSnapshot;
+    return true;
+  };
+
+  const handleSaveClick = async () => {
+    await performSave();
+  };
+
+  const runWithAutoSave = async (
+    action: RepairWorkflowAction,
+    options?: { confirmEmpty?: boolean }
+  ): Promise<{ ok: boolean; code?: string; message?: string; invoiceId?: number }> => {
+    if (isDirty) {
+      const saved = await performSave();
+      if (!saved) {
+        return { ok: false };
+      }
+    }
+    const res = await onAction(action, options);
+    if (res && !res.ok && res.message) {
+      setFormError(res.message);
+    }
+    return res ?? { ok: true };
   };
 
   const missingLotLineIndices = useMemo(() => {
@@ -670,10 +844,10 @@ export function OdooRepairFormSheet({
       setShowShortageModal(true);
       return;
     }
-    void onAction('confirm');
+    void runWithAutoSave('confirm');
   };
 
-  const handleEndClick = async () => {
+  const handleEndClick = async (confirmEmpty = false) => {
     if (missingLotLineIndices.size > 0) {
       const names = Array.from(
         new Set(
@@ -690,11 +864,13 @@ export function OdooRepairFormSheet({
       return;
     }
     setHighlightMissingLot(false);
-    const res = await onAction('end');
+    const res = await runWithAutoSave('end', confirmEmpty ? { confirmEmpty: true } : undefined);
     if (res && !res.ok && res.code === 'err.repair.lotRequired') {
       setHighlightMissingLot(true);
       setActiveTab('parts');
       setFormError(res.message || t('err.repair.lotRequired', { product: '-' }));
+    } else if (res && !res.ok && res.code === 'err.repair.emptyEndWarning') {
+      setShowEmptyEndModal(true);
     }
   };
 
@@ -757,7 +933,7 @@ export function OdooRepairFormSheet({
             <button
               type="button"
               disabled={busyAction !== null}
-              onClick={() => void onAction('start')}
+              onClick={() => void runWithAutoSave('start')}
               className="px-3 py-1.5 text-xs font-semibold rounded bg-amber-600 hover:bg-amber-700 text-white inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               {busyAction === 'start' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
@@ -828,7 +1004,7 @@ export function OdooRepairFormSheet({
                       type="button"
                       onClick={() => {
                         setShowActionMenu(false);
-                        void onAction('create_quotation');
+                        void runWithAutoSave('create_quotation');
                       }}
                       className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 inline-flex items-center gap-2"
                     >
@@ -841,7 +1017,7 @@ export function OdooRepairFormSheet({
                       type="button"
                       onClick={() => {
                         setShowActionMenu(false);
-                        void onAction('create_invoice');
+                        void runWithAutoSave('create_invoice');
                       }}
                       className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 inline-flex items-center gap-2"
                     >
@@ -854,7 +1030,7 @@ export function OdooRepairFormSheet({
                       type="button"
                       onClick={() => {
                         setShowActionMenu(false);
-                        void onAction('set_to_quotation');
+                        void runWithAutoSave('set_to_quotation');
                       }}
                       className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 inline-flex items-center gap-2"
                     >
@@ -886,7 +1062,7 @@ export function OdooRepairFormSheet({
               <button
                 type="button"
                 disabled={busyAction !== null}
-                onClick={() => void onAction('cancel')}
+                onClick={() => void runWithAutoSave('cancel')}
                 className="px-2.5 py-1.5 text-xs font-medium rounded border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 disabled:opacity-60"
               >
                 <XCircle className="w-3.5 h-3.5" />
@@ -949,12 +1125,22 @@ export function OdooRepairFormSheet({
               {linkedInvoices.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setShowInvoicesModal(true)}
+                  onClick={() => {
+                    if (linkedInvoices.length === 1 && onJumpToInvoice) {
+                      onJumpToInvoice(linkedInvoices[0].id);
+                    } else {
+                      setShowInvoicesModal(true);
+                    }
+                  }}
                   className="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs inline-flex items-center gap-2 text-slate-800 dark:text-slate-100"
                 >
                   <Receipt className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                   <span className="font-semibold tabular-nums">{linkedInvoices.length}</span>
-                  <span>{t('repair.smart.invoices')}</span>
+                  <span>
+                    {linkedInvoices.length === 1
+                      ? `${t('repair.smart.invoiceSingle')} (${linkedInvoices[0].invoiceNumber})`
+                      : t('repair.smart.invoices')}
+                  </span>
                 </button>
               )}
               <button
@@ -2045,7 +2231,7 @@ export function OdooRepairFormSheet({
                 type="button"
                 onClick={() => {
                   setShowShortageModal(false);
-                  void onAction('confirm');
+                  void runWithAutoSave('confirm');
                 }}
                 className="px-3 py-1.5 text-xs font-semibold rounded bg-amber-600 hover:bg-amber-700 text-white"
               >
@@ -2146,7 +2332,22 @@ export function OdooRepairFormSheet({
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {linkedInvoices.map((inv) => (
                     <tr key={inv.id}>
-                      <td className="py-1.5 px-2 font-mono font-semibold">{inv.invoiceNumber}</td>
+                      <td className="py-1.5 px-2 font-mono font-semibold">
+                        {onJumpToInvoice ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowInvoicesModal(false);
+                              onJumpToInvoice(inv.id);
+                            }}
+                            className="text-indigo-700 dark:text-indigo-300 hover:underline"
+                          >
+                            {inv.invoiceNumber}
+                          </button>
+                        ) : (
+                          inv.invoiceNumber
+                        )}
+                      </td>
                       <td className="py-1.5 px-2 uppercase text-[10px]">{inv.state}</td>
                       <td className="py-1.5 px-2 text-right font-mono tabular-nums">
                         {formatIDR(Number(inv.amount || 0))}
@@ -2155,6 +2356,59 @@ export function OdooRepairFormSheet({
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Empty End Repair Confirmation Modal */}
+      {showEmptyEndModal && detail && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setShowEmptyEndModal(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-amber-700 dark:text-amber-400">
+                <AlertTriangle className="w-4 h-4" />
+                <span>{t('repair.emptyEnd.title')}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEmptyEndModal(false)}
+                aria-label={t('common.close')}
+              >
+                <X className="w-4 h-4 text-slate-500" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4 text-xs text-slate-700 dark:text-slate-200">
+              <p>{t('repair.emptyEnd.body')}</p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEmptyEndModal(false);
+                    setActiveTab('parts');
+                  }}
+                  className="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 font-medium"
+                >
+                  {t('repair.emptyEnd.back')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => {
+                    setShowEmptyEndModal(false);
+                    void handleEndClick(true);
+                  }}
+                  className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold disabled:opacity-60"
+                >
+                  {t('repair.emptyEnd.proceed')}
+                </button>
+              </div>
             </div>
           </div>
         </div>

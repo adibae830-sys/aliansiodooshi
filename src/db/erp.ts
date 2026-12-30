@@ -2431,7 +2431,10 @@ export async function getErpWorkspace(
     }
 
     const enrichedSoLines = soLineRows.map((sl) => {
-      if (sl.lineType !== 'product') return sl;
+      const numericTaxRate = Number(sl.taxRate || 0);
+      if (sl.lineType !== 'product') {
+        return { ...sl, taxRate: numericTaxRate };
+      }
       const siblings = soProductLinesBySo.get(sl.salesOrderId) || [sl];
       const sameProdCount = siblings.filter((x) => x.productId === sl.productId).length;
       const persistedDelivered = Number(sl.qtyDelivered || 0);
@@ -2457,6 +2460,7 @@ export async function getErpWorkspace(
 
       return {
         ...sl,
+        taxRate: numericTaxRate,
         qtyDelivered: effDelivered.toFixed(2),
         qtyInvoiced: effInvoiced.toFixed(2),
       };
@@ -2509,7 +2513,10 @@ export async function getErpWorkspace(
       purchaseOrders: poRows,
       clientMaterialReceipts: cmrRows,
       invoices: invoiceRows,
-      invoiceLines: invoiceLineRows,
+      invoiceLines: invoiceLineRows.map((il) => ({
+        ...il,
+        taxRate: Number(il.taxRate || 0),
+      })),
       accounts: accountRows,
       journals: journalRows,
       taxConfigurations: taxConfigRows,
@@ -3789,7 +3796,7 @@ async function resolveNormalizedSalesOrderLines(
         raw.unitPrice !== undefined ? Number(raw.unitPrice) : prod?.salePrice ?? 0
       )
     );
-    const taxRate = Math.max(0, Math.round(Number(raw.taxRate || 0)));
+    const taxRate = Math.max(0, Math.round(Number(raw.taxRate || 0) * 100) / 100);
     const baseSubtotal = Math.round(qty * unitPrice);
     const taxAmount = Math.round((baseSubtotal * taxRate) / 100);
     const subtotal = baseSubtotal + taxAmount;
@@ -3939,7 +3946,7 @@ export async function createSalesOrder(
             qtyOrdered: line.qtyOrdered,
             maklonFeePerUnit: line.maklonFeePerUnit,
             unitPrice: line.unitPrice,
-            taxRate: line.taxRate,
+            taxRate: Number(line.taxRate || 0).toFixed(2),
             subtotal: line.subtotal,
             scheduleTargetDate: line.scheduleTargetDate,
           }))
@@ -4129,7 +4136,7 @@ export async function updateDraftSalesOrder(
             qtyOrdered: line.qtyOrdered,
             maklonFeePerUnit: line.maklonFeePerUnit,
             unitPrice: line.unitPrice,
-            taxRate: line.taxRate,
+            taxRate: Number(line.taxRate || 0).toFixed(2),
             subtotal: line.subtotal,
             scheduleTargetDate: line.scheduleTargetDate,
           }))
@@ -4635,7 +4642,7 @@ async function ensureAutoDraftMosForShiSo(
 ) {
   const mcReady = isMultiCompanySchemaReady();
   const shiCompanyId = so.companyId ?? ctx?.companyId ?? null;
-  if (!mcReady || !shiCompanyId || so.soScope === 'trading_customer_so') {
+  if (!mcReady || !shiCompanyId || so.soScope === 'trading_customer_so' || so.sourceRepairOrderId) {
     return {
       salesOrder: so,
       manufacturingOrders: [] as Array<typeof manufacturingOrders.$inferSelect>,
@@ -5117,8 +5124,9 @@ export async function confirmSalesOrder(
         throw new Error('Sales Order sudah dikonfirmasi sebelumnya.');
       }
 
+      const isRepairSo = Boolean(so.sourceRepairOrderId);
       const nextPlanningStatus =
-        so.soScope === 'trading_customer_so' || ctx?.companyRole === 'trading'
+        isRepairSo || so.soScope === 'trading_customer_so' || ctx?.companyRole === 'trading'
           ? 'not_applicable'
           : 'ready_for_mo';
 
@@ -5161,7 +5169,7 @@ export async function confirmSalesOrder(
       }
 
       const isShiMaklonSo =
-        mcReady && so.soScope !== 'trading_customer_so' && ctx?.companyRole !== 'trading';
+        mcReady && !isRepairSo && so.soScope !== 'trading_customer_so' && ctx?.companyRole !== 'trading';
       const autoDraft = isShiMaklonSo
         ? await ensureAutoDraftMosForShiSo(tx, userId, updatedSo, ctx)
         : {
@@ -5389,6 +5397,9 @@ export async function createManufacturingOrdersFromSalesOrder(
           );
 
       if (!so) throw new Error('Sales Order tidak ditemukan.');
+      if (so.sourceRepairOrderId) {
+        throw new Error(`SO ${so.orderNumber} berasal dari Repair Order dan tidak membuat Manufacturing Order.`);
+      }
       if (so.soScope === 'trading_customer_so') {
         throw new Error('Sales Order Customer Trading tidak langsung memicu MO. Buat PO Jasa Maklon ke PT SHI terlebih dahulu.');
       }
@@ -9163,7 +9174,7 @@ export async function createShiSalesOrderFromIntercompanyPo(
             qtyOrdered: String(l.qtyOrdered),
             maklonFeePerUnit: matchedBom?.maklonFeePerUnit ?? l.unitCost ?? 0,
             unitPrice: l.unitCost ?? 0,
-            taxRate: l.taxRate ?? 0,
+            taxRate: Number(l.taxRate ?? 0).toFixed(2),
             subtotal: l.subtotal ?? 0,
           };
         })

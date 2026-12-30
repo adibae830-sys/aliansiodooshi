@@ -195,7 +195,7 @@ async function ensureSoProductLines(
       qtyInvoiced: '0.00',
       maklonFeePerUnit: so.soScope === 'shi_maklon_service' ? so.unitPrice : 0,
       unitPrice: so.unitPrice,
-      taxRate: 0,
+      taxRate: '0.00',
       subtotal: so.totalAmount,
     })
     .returning();
@@ -2588,7 +2588,7 @@ export async function createTradingSalesInvoiceDraft(
           uom: l.uom,
           qty: l.qty.toFixed(2),
           unitPrice: l.unitPrice,
-          taxRate: l.taxRate,
+          taxRate: Number(l.taxRate || 0).toFixed(2),
           taxAmount: l.taxAmount,
           subtotal: l.subtotal,
         }))
@@ -2836,7 +2836,7 @@ export async function createShiServiceInvoiceDraft(
           uom: l.uom,
           qty: l.qty.toFixed(2),
           unitPrice: l.unitPrice,
-          taxRate: l.taxRate,
+          taxRate: Number(l.taxRate || 0).toFixed(2),
           taxAmount: l.taxAmount,
           subtotal: l.subtotal,
         }))

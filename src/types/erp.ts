@@ -277,6 +277,7 @@ export interface SalesOrderLine {
   productId: number | null;
   bomId: number | null;
   sourcePoLineId?: number | null;
+  sourceRepairOrderId?: number | null;
   requiresManufacturing: boolean;
   description: string;
   uom: string;
@@ -302,6 +303,7 @@ export interface SalesOrder {
   tradingPoRef?: string | null;
   customerOrderRef?: string | null;
   sourceIntercompanyPoId?: number | null;
+  sourceRepairOrderId?: number | null;
   soScope?: 'trading_customer_so' | 'shi_maklon_service' | string;
   planningStatus?: 'not_started' | 'ready_for_mo' | 'mo_created' | 'not_applicable' | string;
   productId: number | null;

@@ -127,6 +127,7 @@ interface OdooSalesViewProps {
   onOpenDelivery?: () => void;
   onJumpToMo: (moId: number) => void;
   onJumpToApp: (app: OdooAppKey) => void;
+  onJumpToRepairOrder?: (repairOrderId: number) => void;
   onDuplicateSo: (soIds: number[]) => Promise<void>;
   onDeleteSo: (soIds: number[]) => Promise<void>;
   onCreateInvoiceForSo: (soIds: number[]) => Promise<void>;
@@ -363,6 +364,7 @@ export function OdooSalesView({
   onOpenDelivery,
   onJumpToMo,
   onJumpToApp,
+  onJumpToRepairOrder,
   onDuplicateSo,
   onDeleteSo,
   onCreateInvoiceForSo,
@@ -634,6 +636,14 @@ export function OdooSalesView({
     () => new Map(data.products.map((p) => [p.id, p])),
     [data.products]
   );
+  const productLineCountBySoId = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const sl of data.salesOrderLines || []) {
+      if (sl.lineType !== 'product') continue;
+      counts.set(sl.salesOrderId, (counts.get(sl.salesOrderId) || 0) + 1);
+    }
+    return counts;
+  }, [data.salesOrderLines]);
   const companyMap = useMemo(() => {
     const entries = [...(data.allCompanies || []), ...(data.companies || [])];
     return new Map(entries.map((c) => [c.id, c]));
@@ -1561,9 +1571,30 @@ export function OdooSalesView({
         <td className={`${rowPad} ${UI_CONTRAST.docLink.primary} whitespace-nowrap`}>
           <div className="inline-flex items-center gap-1.5">
             <span>{so.orderNumber}</span>
-            {so.tradingPoRef && (
+            {so.sourceRepairOrderId && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onJumpToRepairOrder?.(so.sourceRepairOrderId!);
+                }}
+                className="px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 text-[10px] font-semibold hover:bg-indigo-100"
+              >
+                {t('sales.form.scopeRepairBadge', {
+                  ref: so.customerOrderRef || `#${so.sourceRepairOrderId}`,
+                })}
+              </button>
+            )}
+            {!so.sourceRepairOrderId && so.tradingPoRef && (
               <span className={UI_CONTRAST.docLink.tealBadge}>
                 {so.tradingPoRef}
+              </span>
+            )}
+            {(productLineCountBySoId.get(so.id) || 0) > 1 && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-normal">
+                {t('sales.view.multiItemsCount', {
+                  count: productLineCountBySoId.get(so.id) || 0,
+                })}
               </span>
             )}
           </div>
@@ -1626,9 +1657,15 @@ export function OdooSalesView({
         )}
         {visibleCols.tags && (
           <td className={`${rowPad} whitespace-nowrap`}>
-            <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-700">
-              {t('sales.view.lblMaklonTag')}
-            </span>
+            {so.sourceRepairOrderId ? (
+              <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] bg-indigo-50 text-indigo-700 font-medium">
+                {t('sales.view.lblRepairTag')}
+              </span>
+            ) : (
+              <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-700">
+                {t('sales.view.lblMaklonTag')}
+              </span>
+            )}
           </td>
         )}
         {visibleCols.status && (
@@ -2889,6 +2926,7 @@ export function OdooSalesView({
                       {items.map((so) => {
                         const client = partnerMap.get(so.clientId);
                         const prod = so.productId ? productMap.get(so.productId) : undefined;
+                        const soLineCount = productLineCountBySoId.get(so.id) || 0;
                         return (
                           <button
                             type="button"
@@ -2904,12 +2942,22 @@ export function OdooSalesView({
                                 {formatIDR(so.totalAmount)}
                               </span>
                             </div>
+                            {so.sourceRepairOrderId && (
+                              <div className="mt-1">
+                                <span className="inline-flex px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 text-[10px] font-semibold">
+                                  {t('sales.form.scopeRepairBadge', {
+                                    ref: so.customerOrderRef || `#${so.sourceRepairOrderId}`,
+                                  })}
+                                </span>
+                              </div>
+                            )}
                             <p className="mt-1 text-xs font-medium text-slate-900 truncate">
                               {client?.name}
                             </p>
                             <p className="mt-0.5 text-[11px] text-slate-500 truncate">
-                              {prod?.name || t('sales.view.lblMultiItemProduct')} · {formatQty(so.qtyOrdered)}{' '}
-                              {prod?.uom || 'Unit'}
+                              {soLineCount > 1
+                                ? t('sales.view.multiItemsCount', { count: soLineCount })
+                                : `${prod?.name || t('sales.view.lblMultiItemProduct')} · ${formatQty(so.qtyOrdered)} ${prod?.uom || 'Unit'}`}
                             </p>
                           </button>
                         );
@@ -3134,6 +3182,7 @@ export function OdooSalesView({
                 onJumpToMo={onJumpToMo}
                 onOpenDelivery={onOpenDelivery}
                 onJumpToApp={onJumpToApp}
+                onJumpToRepairOrder={onJumpToRepairOrder}
               />
             )}
           </>
