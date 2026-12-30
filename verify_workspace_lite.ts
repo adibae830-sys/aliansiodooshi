@@ -148,10 +148,32 @@ check('seed-staging.ts enforces STAGING_CONFIRM=yes, staging marker, and blocks 
     assertSafeStagingTarget({ STAGING_CONFIRM: 'yes', DATABASE_URL: 'not-a-url' }).ok,
     false
   );
+  // Missing PROD_PROJECT_REF and PROD_DB_REFS -> rejected with clear message
+  const missingProdRef = assertSafeStagingTarget({
+    STAGING_CONFIRM: 'yes',
+    STAGING_PROJECT_REF: 'abcdefghij',
+    DATABASE_URL: 'postgresql://postgres.abcdefghij:secret@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+  });
+  assert.equal(missingProdRef.ok, false);
+  if (!missingProdRef.ok) {
+    assert.match(missingProdRef.reason, /isi PROD_PROJECT_REF dengan kode project produksi agar bisa diblokir/i);
+  }
+  // Whitespace / empty-comma PROD_PROJECT_REF and PROD_DB_REFS -> rejected
+  assert.equal(
+    assertSafeStagingTarget({
+      STAGING_CONFIRM: 'yes',
+      STAGING_PROJECT_REF: 'abcdefghij',
+      PROD_PROJECT_REF: '   ',
+      PROD_DB_REFS: ' , ',
+      DATABASE_URL: 'postgresql://postgres.abcdefghij:secret@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+    }).ok,
+    false
+  );
   // No staging marker
   assert.equal(
     assertSafeStagingTarget({
       STAGING_CONFIRM: 'yes',
+      PROD_PROJECT_REF: 'zyxwvutsrq',
       DATABASE_URL: 'postgresql://postgres:secret@db.abc123xyz.supabase.co:5432/postgres',
     }).ok,
     false
@@ -160,6 +182,7 @@ check('seed-staging.ts enforces STAGING_CONFIRM=yes, staging marker, and blocks 
   assert.equal(
     assertSafeStagingTarget({
       STAGING_CONFIRM: 'yes',
+      PROD_PROJECT_REF: 'zyxwvutsrq',
       DATABASE_URL: 'postgresql://postgres:secret@db-prod-staging.supabase.co:5432/postgres',
     }).ok,
     false
@@ -177,6 +200,7 @@ check('seed-staging.ts enforces STAGING_CONFIRM=yes, staging marker, and blocks 
   assert.equal(
     assertSafeStagingTarget({
       STAGING_CONFIRM: 'yes',
+      PROD_PROJECT_REF: 'zyxwvutsrq',
       DATABASE_URL: 'postgresql://postgres:secret@db.realapp.supabase.co:5432/postgres?app=staging',
     }).ok,
     false
@@ -193,6 +217,17 @@ check('seed-staging.ts enforces STAGING_CONFIRM=yes, staging marker, and blocks 
   if (okPoolerRef.ok) {
     assert.doesNotMatch(okPoolerRef.sanitizedTarget, /supersecret/);
   }
+
+  // PROD_DB_REFS alone (without PROD_PROJECT_REF) also satisfies mandatory blocklist -> ok
+  assert.equal(
+    assertSafeStagingTarget({
+      STAGING_CONFIRM: 'yes',
+      STAGING_PROJECT_REF: 'abcdefghij',
+      PROD_DB_REFS: 'zyxwvutsrq, otherprodref',
+      DATABASE_URL: 'postgresql://postgres.abcdefghij:supersecret@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+    }).ok,
+    true
+  );
 
   // STAGING_PROJECT_REF matches direct Supabase host -> ok
   const okDirectRef = assertSafeStagingTarget({
@@ -239,6 +274,7 @@ check('seed-staging.ts enforces STAGING_CONFIRM=yes, staging marker, and blocks 
   // Valid legacy staging word markers still accepted
   const okSupa = assertSafeStagingTarget({
     STAGING_CONFIRM: 'yes',
+    PROD_PROJECT_REF: 'zyxwvutsrq',
     DATABASE_URL: 'postgresql://postgres.herbal-stg:supersecret@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
   });
   assert.equal(okSupa.ok, true);
@@ -248,6 +284,7 @@ check('seed-staging.ts enforces STAGING_CONFIRM=yes, staging marker, and blocks 
 
   const okLocal = assertSafeStagingTarget({
     STAGING_CONFIRM: 'yes',
+    PROD_PROJECT_REF: 'zyxwvutsrq',
     DATABASE_URL: 'postgresql://dev:dev@localhost:5432/herbal_erp',
   });
   assert.equal(okLocal.ok, true);

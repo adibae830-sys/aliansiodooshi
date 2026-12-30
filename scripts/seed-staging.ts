@@ -8,10 +8,11 @@
  * SAFETY GUARDS:
  *   1. Refuses to run unless STAGING_CONFIRM=yes
  *   2. Refuses to run if DATABASE_URL is missing or malformed
- *   3. Refuses to run if STAGING_PROJECT_REF equals PROD_PROJECT_REF / PROD_DB_REFS
- *   4. Refuses to run if DATABASE_URL matches PROD_PROJECT_REF / PROD_DB_REFS
+ *   3. Refuses to run unless PROD_PROJECT_REF (or PROD_DB_REFS) is set
+ *   4. Refuses to run if STAGING_PROJECT_REF equals PROD_PROJECT_REF / PROD_DB_REFS
+ *   5. Refuses to run if DATABASE_URL matches PROD_PROJECT_REF / PROD_DB_REFS
  *      or contains a production marker (prod, production, live, main)
- *   5. Requires either STAGING_PROJECT_REF matching host/user pooler OR a staging
+ *   6. Requires either STAGING_PROJECT_REF matching host/user pooler OR a staging
  *      marker (staging, stg, stage, localhost, 127.0.0.1)
  *
  * Usage (staging ONLY):
@@ -90,12 +91,19 @@ export function assertSafeStagingTarget(
 
   const stagingRef = String(env.STAGING_PROJECT_REF ?? '').trim().toLowerCase();
 
-  // Optional explicit production project reference blocklist (comma-separated)
+  // Required explicit production project reference blocklist (comma-separated)
   const blockedRefs = [env.PROD_PROJECT_REF, env.PROD_DB_REFS]
     .filter(Boolean)
     .flatMap((v) => String(v).split(','))
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+
+  if (blockedRefs.length === 0) {
+    return {
+      ok: false,
+      reason: 'Refusing to seed: isi PROD_PROJECT_REF dengan kode project produksi agar bisa diblokir.',
+    };
+  }
 
   if (stagingRef && blockedRefs.includes(stagingRef)) {
     return {

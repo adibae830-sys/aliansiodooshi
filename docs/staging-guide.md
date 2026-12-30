@@ -12,8 +12,11 @@ Panduan ini menjelaskan cara menyiapkan **project staging terpisah** untuk mengu
 2. Beri nama yang jelas sebagai staging, misalnya **`herbal-erp-staging`**.
 3. Pilih region yang sama dengan produksi (mis. `ap-southeast-1` / Singapore).
 4. Simpan password database di password manager Anda.
-5. Setelah project siap, catat **Project Ref** (kode acak 20 karakter) dari URL dashboard Supabase (`https://supabase.com/dashboard/project/<STAGING_PROJECT_REF>`) atau dari **Project Settings → General → Reference ID**. Lakukan hal yang sama untuk project produksi agar Anda bisa mengisi `PROD_PROJECT_REF` sebagai pengaman.
-   Buka **Connect → Connection string (URI)** dan salin URL Postgres (session pooler atau direct connection):
+5. Setelah project siap, catat **Project Ref** (kode acak 20 karakter) untuk **kedua** project:
+   - **Staging (`STAGING_PROJECT_REF`):** buka project staging di Supabase Dashboard, salin kode di URL `https://supabase.com/dashboard/project/<STAGING_PROJECT_REF>` (atau **Project Settings → General → Reference ID**).
+   - **Produksi (`PROD_PROJECT_REF` — WAJIB):** buka project **produksi** di Supabase Dashboard, salin kode di URL `https://supabase.com/dashboard/project/<PROD_PROJECT_REF>` (atau **Project Settings → General → Reference ID**). Jika ada lebih dari satu project produksi, pisahkan dengan koma di `PROD_DB_REFS`.
+   
+   Pada project **staging**, buka **Connect → Connection string (URI)** dan salin URL Postgres (session pooler atau direct connection):
    ```text
    postgresql://postgres.<STAGING_PROJECT_REF>:<STAGING_DB_PASSWORD>@<STAGING_HOST>:5432/postgres?sslmode=require
    ```
@@ -91,6 +94,7 @@ Contoh jika URL project staging adalah `https://supabase.com/dashboard/project/a
 
 Perlindungan bawaan `scripts/seed-staging.ts`:
 - Menolak jalan jika `STAGING_CONFIRM` bukan `yes`.
+- **Wajib** mengisi `PROD_PROJECT_REF` (atau `PROD_DB_REFS`). Jika kosong, skrip langsung menolak jalan dengan pesan agar kode project produksi diisi terlebih dahulu untuk diblokir.
 - Menolak jalan jika `STAGING_PROJECT_REF` sama dengan `PROD_PROJECT_REF` atau ada di `PROD_DB_REFS`.
 - Menolak jalan jika `DATABASE_URL` cocok dengan `PROD_PROJECT_REF` / `PROD_DB_REFS` atau mengandung penanda produksi (`prod`, `production`, `live`, `main`).
 - Mewajibkan salah satu terpenuhi: host / username pooler di `DATABASE_URL` mengandung `STAGING_PROJECT_REF`, **atau** (alternatif untuk lingkungan lokal/kustom) mengandung kata `staging`, `stg`, `stage`, maupun `localhost`/`127.0.0.1`.
