@@ -262,6 +262,12 @@ export function OdooExpensesView({
 
   const reportScopeParam = effectiveSubMenu === 'my_reports' ? 'my' : 'all';
 
+  // Keep volatile callbacks in refs so loader identities stay stable across toast renders
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const loadListAndKpi = useCallback(async () => {
     if (
       effectiveSubMenu === 'categories' ||
@@ -281,11 +287,11 @@ export function OdooExpensesView({
       setRows(Array.isArray(listRes.items) ? listRes.items : []);
       setKpi(kpiRes ?? null);
     } catch (err) {
-      onToast('err', translateApiError(err, t, t('expenses.toast.loadErr')));
+      onToastRef.current('err', translateApiError(err, tRef.current, tRef.current('expenses.toast.loadErr')));
     } finally {
       setLoadingList(false);
     }
-  }, [effectiveSubMenu, isReportsMenu, listScopeParam, getToken, onToast, t]);
+  }, [effectiveSubMenu, isReportsMenu, listScopeParam, getToken]);
 
   const loadReportsList = useCallback(async () => {
     if (!isReportsMenu) return;
@@ -299,11 +305,11 @@ export function OdooExpensesView({
       setReportRows(Array.isArray(res.items) ? res.items : []);
       setReportStatusCounts(res.statusCounts ?? EMPTY_STATUS_COUNTS);
     } catch (err) {
-      onToast('err', translateApiError(err, t, t('expenses.toast.loadErr')));
+      onToastRef.current('err', translateApiError(err, tRef.current, tRef.current('expenses.toast.loadErr')));
     } finally {
       setLoadingReports(false);
     }
-  }, [isReportsMenu, reportScopeParam, getToken, onToast, t]);
+  }, [isReportsMenu, reportScopeParam, getToken]);
 
   const loadCategories = useCallback(
     async (includeInactive = false) => {
@@ -315,12 +321,12 @@ export function OdooExpensesView({
         );
         setCategories(Array.isArray(res.categories) ? res.categories : []);
       } catch (err) {
-        onToast('err', translateApiError(err, t, t('expenses.toast.loadErr')));
+        onToastRef.current('err', translateApiError(err, tRef.current, tRef.current('expenses.toast.loadErr')));
       } finally {
         setLoadingCategories(false);
       }
     },
-    [getToken, onToast, t]
+    [getToken]
   );
 
   const loadApprovers = useCallback(async () => {
@@ -333,11 +339,11 @@ export function OdooExpensesView({
       );
       setApprovers(Array.isArray(res.members) ? res.members : []);
     } catch (err) {
-      onToast('err', translateApiError(err, t, t('expenses.toast.loadErr')));
+      onToastRef.current('err', translateApiError(err, tRef.current, tRef.current('expenses.toast.loadErr')));
     } finally {
       setLoadingApprovers(false);
     }
-  }, [permissions.canConfigure, getToken, onToast, t]);
+  }, [permissions.canConfigure, getToken]);
 
   const loadDetail = useCallback(
     async (id: number) => {
@@ -346,14 +352,14 @@ export function OdooExpensesView({
         const res = await apiRequest<ExpenseDetailPayload>(`/api/expenses/${id}`, getToken);
         setDetail(res);
       } catch (err) {
-        onToast('err', translateApiError(err, t, t('expenses.toast.loadErr')));
+        onToastRef.current('err', translateApiError(err, tRef.current, tRef.current('expenses.toast.loadErr')));
         setMode('list');
         setSelectedDetailId(null);
       } finally {
         setLoadingDetail(false);
       }
     },
-    [getToken, onToast, t]
+    [getToken]
   );
 
   const loadReportDetail = useCallback(
@@ -366,14 +372,14 @@ export function OdooExpensesView({
         );
         setReportDetail(res);
       } catch (err) {
-        onToast('err', translateApiError(err, t, t('expenses.toast.loadErr')));
+        onToastRef.current('err', translateApiError(err, tRef.current, tRef.current('expenses.toast.loadErr')));
         setMode('list');
         setSelectedReportId(null);
       } finally {
         setLoadingReportDetail(false);
       }
     },
-    [getToken, onToast, t]
+    [getToken]
   );
 
   useEffect(() => {

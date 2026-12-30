@@ -130,7 +130,9 @@ interface OdooRepairFormSheetProps {
   settings: RepairSettingsPayload | null;
   onBack: () => void;
   onSave: (payload: RepairFormSavePayload) => Promise<void>;
-  onAction: (action: RepairWorkflowAction) => Promise<void>;
+  onAction: (
+    action: RepairWorkflowAction
+  ) => Promise<{ ok: boolean; code?: string; message?: string } | void>;
   onPrintPdf: () => Promise<void>;
   onDelete: () => Promise<void>;
   onLoadMessages: (repairId: number) => Promise<RepairMessageRow[]>;
@@ -183,6 +185,7 @@ export function OdooRepairFormSheet({
   const [showActionMenu, setShowActionMenu] = useState(false);
   const [showExtraLocations, setShowExtraLocations] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [highlightMissingLot, setHighlightMissingLot] = useState<boolean>(false);
 
   const printMenuRef = useRef<HTMLDivElement>(null);
   const actionMenuRef = useRef<HTMLDivElement>(null);
@@ -232,6 +235,7 @@ export function OdooRepairFormSheet({
 
   useEffect(() => {
     setFormError(null);
+    setHighlightMissingLot(false);
     setShowPrintMenu(false);
     setShowActionMenu(false);
     if (isNew) {
@@ -643,6 +647,16 @@ export function OdooRepairFormSheet({
     });
   };
 
+  const missingLotLineIndices = useMemo(() => {
+    const set = new Set<number>();
+    lines.forEach((l, idx) => {
+      if (l.lineType === 'add' && Number(l.qtyDemand || 0) > 0 && !l.lotId) {
+        set.add(idx);
+      }
+    });
+    return set;
+  }, [lines]);
+
   const handleConfirmClick = () => {
     if (isBeforeRepairBlocked) {
       setFormError(t('repair.notice.beforeRepairBlocked'));
@@ -653,6 +667,31 @@ export function OdooRepairFormSheet({
       return;
     }
     void onAction('confirm');
+  };
+
+  const handleEndClick = async () => {
+    if (missingLotLineIndices.size > 0) {
+      const names = Array.from(
+        new Set(
+          Array.from(missingLotLineIndices).map((idx) => {
+            const l = lines[idx];
+            const prod = lookups.products.find((p) => p.id === l.productId);
+            return l.productName || prod?.name || l.description || `#${l.productId}`;
+          })
+        )
+      );
+      setHighlightMissingLot(true);
+      setActiveTab('parts');
+      setFormError(t('err.repair.lotRequired', { product: names.join(', ') }));
+      return;
+    }
+    setHighlightMissingLot(false);
+    const res = await onAction('end');
+    if (res && !res.ok && res.code === 'err.repair.lotRequired') {
+      setHighlightMissingLot(true);
+      setActiveTab('parts');
+      setFormError(res.message || t('err.repair.lotRequired', { product: '-' }));
+    }
   };
 
   const linkedSoId = detail?.quotationSoId ?? detail?.sourceSoId ?? null;
@@ -726,7 +765,7 @@ export function OdooRepairFormSheet({
             <button
               type="button"
               disabled={busyAction !== null}
-              onClick={() => void onAction('end')}
+              onClick={() => void handleEndClick()}
               className="px-3 py-1.5 text-xs font-semibold rounded bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               {busyAction === 'end' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
@@ -1449,8 +1488,18 @@ export function OdooRepairFormSheet({
                             priceInclude: tx ? Boolean(tx.priceInclude) : Boolean(line.taxPriceInclude),
                             underWarranty: effectiveWarranty,
                           });
+                          const isMissingLotHighlight =
+                            highlightMissingLot && missingLotLineIndices.has(idx);
                           return (
-                            <tr key={line.id ?? `new-${idx}`} className="align-top">
+                            <tr
+                              key={line.id ?? `new-${idx}`}
+                              data-missing-lot={isMissingLotHighlight ? 'true' : undefined}
+                              className={`align-top ${
+                                isMissingLotHighlight
+                                  ? 'bg-rose-50/70 dark:bg-rose-950/30 ring-1 ring-inset ring-rose-500'
+                                  : ''
+                              }`}
+                            >
                               <td className="py-2 px-1.5">
                                 <select
                                   disabled={!isEditable}
@@ -1532,7 +1581,13 @@ export function OdooRepairFormSheet({
                                 />
                               </td>
                               <td className="py-2 px-1.5">
-                                <div className="px-1.5 py-0.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800">
+                                <div
+                                  className={`px-1.5 py-0.5 border rounded bg-white dark:bg-slate-800 ${
+                                    isMissingLotHighlight
+                                      ? 'border-rose-500 dark:border-rose-500 ring-1 ring-rose-500'
+                                      : 'border-slate-300 dark:border-slate-600'
+                                  }`}
+                                >
                                   <OdooMany2One<LookupLotItem>
                                     entity="lots"
                                     source="repair"

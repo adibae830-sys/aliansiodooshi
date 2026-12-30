@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ErpWorkspace } from '../../types/erp';
-import { apiRequest } from '../../lib/api';
+import { ApiError, apiRequest } from '../../lib/api';
 import { translateApiError } from '../../lib/apiErrors';
 import { fetchDocumentPdfBlob, triggerPdfBlobDownload } from '../../lib/documentPrint';
 import { formatDate, formatGroupMonthLabel, formatIDR, formatQty } from '../../lib/format';
@@ -114,46 +114,56 @@ export function OdooRepairView({
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
+  // Keep volatile callbacks in refs so loadList/loadDetail identities stay stable across toast renders
+  const getTokenRef = useRef(getToken);
+  getTokenRef.current = getToken;
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const loadList = useCallback(async () => {
     if (!activeCompanyId) return;
     setLoadingList(true);
     try {
       const [listRes, lookupRes, settingsRes] = await Promise.all([
-        apiRequest<RepairOrderRow[]>('/api/repair', getToken),
-        apiRequest<RepairLookupsPayload>('/api/repair/lookups', getToken),
-        apiRequest<RepairSettingsPayload>('/api/repair/settings', getToken),
+        apiRequest<RepairOrderRow[]>('/api/repair', getTokenRef.current),
+        apiRequest<RepairLookupsPayload>('/api/repair/lookups', getTokenRef.current),
+        apiRequest<RepairSettingsPayload>('/api/repair/settings', getTokenRef.current),
       ]);
       setRows(Array.isArray(listRes) ? listRes : []);
       setLookups(lookupRes || EMPTY_LOOKUPS);
       setSettings(settingsRes || null);
     } catch (err) {
-      onToast('err', translateApiError(err, t, t('repair.toast.loadErr')));
+      onToastRef.current('err', translateApiError(err, tRef.current, tRef.current('repair.toast.loadErr')));
     } finally {
       setLoadingList(false);
     }
-  }, [activeCompanyId, getToken, onToast, t]);
+  }, [activeCompanyId]);
 
+  // Reset form/selection strictly when switching company (never on toast or loader churn)
   useEffect(() => {
     setMode('list');
     setSelectedDetail(null);
     setSelectedIds(new Set());
-    void loadList();
-  }, [loadList]);
+  }, [activeCompanyId]);
 
-  const loadDetail = useCallback(
-    async (id: number) => {
-      setLoadingDetail(true);
-      try {
-        const detail = await apiRequest<RepairOrderDetail>(`/api/repair/${id}`, getToken);
-        setSelectedDetail(detail);
-      } catch (err) {
-        onToast('err', translateApiError(err, t, t('repair.toast.loadErr')));
-      } finally {
-        setLoadingDetail(false);
-      }
-    },
-    [getToken, onToast, t]
-  );
+  // Load repair list separately only when company changes
+  useEffect(() => {
+    void loadList();
+  }, [activeCompanyId, loadList]);
+
+  const loadDetail = useCallback(async (id: number) => {
+    setLoadingDetail(true);
+    try {
+      const detail = await apiRequest<RepairOrderDetail>(`/api/repair/${id}`, getTokenRef.current);
+      setSelectedDetail(detail);
+    } catch (err) {
+      onToastRef.current('err', translateApiError(err, tRef.current, tRef.current('repair.toast.loadErr')));
+    } finally {
+      setLoadingDetail(false);
+    }
+  }, []);
 
   const openNewForm = () => {
     setIsNewForm(true);
@@ -193,8 +203,10 @@ export function OdooRepairView({
     }
   };
 
-  const handleWorkflowAction = async (action: RepairWorkflowAction) => {
-    if (!selectedDetail) return;
+  const handleWorkflowAction = async (
+    action: RepairWorkflowAction
+  ): Promise<{ ok: boolean; code?: string; message?: string }> => {
+    if (!selectedDetail) return { ok: false };
     setBusyAction(action);
     const pathMap: Record<RepairWorkflowAction, string> = {
       confirm: 'confirm',
@@ -206,13 +218,20 @@ export function OdooRepairView({
       create_invoice: 'create-invoice',
     };
     try {
-      await apiRequest(`/api/repair/${selectedDetail.id}/${pathMap[action]}`, getToken, {
+      await apiRequest(`/api/repair/${selectedDetail.id}/${pathMap[action]}`, getTokenRef.current, {
         method: 'POST',
       });
-      onToast('ok', t(`repair.toast.action_${action}`));
+      onToastRef.current('ok', tRef.current(`repair.toast.action_${action}`));
       await Promise.all([loadList(), loadDetail(selectedDetail.id)]);
+      return { ok: true };
     } catch (err) {
-      onToast('err', translateApiError(err, t, t('repair.toast.saveErr')));
+      const msg = translateApiError(err, tRef.current, tRef.current('repair.toast.saveErr'));
+      onToastRef.current('err', msg);
+      return {
+        ok: false,
+        code: err instanceof ApiError ? err.code : undefined,
+        message: msg,
+      };
     } finally {
       setBusyAction(null);
     }

@@ -311,4 +311,64 @@ check('Global passive wheel listener in App.tsx blurs focused number inputs and 
   assert.ok(!appTsx.includes("el.inputMode === 'decimal'"));
 });
 
+check('OdooRepairView reset effect only depends on [activeCompanyId], never loadList/onToast/t', () => {
+  assert.match(repairView, /const onToastRef = useRef\(onToast\);/);
+  assert.match(repairView, /const tRef = useRef\(t\);/);
+  // Reset effect must depend ONLY on [activeCompanyId] and must NOT call loadList
+  const resetEffectMatch = repairView.match(
+    /useEffect\(\(\)\s*=>\s*\{([\s\S]*?)\},\s*\[([^\]]*)\]\);/
+  );
+  assert.ok(resetEffectMatch, 'Could not find reset useEffect in OdooRepairView');
+  const resetBody = resetEffectMatch[1];
+  const resetDeps = resetEffectMatch[2].split(',').map((s) => s.trim()).filter(Boolean);
+  assert.ok(resetBody.includes("setMode('list')"), 'Reset effect should reset mode to list');
+  assert.ok(resetBody.includes('setSelectedDetail(null)'), 'Reset effect should clear selectedDetail');
+  assert.ok(resetBody.includes('setSelectedIds(new Set())'), 'Reset effect should clear selectedIds');
+  assert.ok(!resetBody.includes('loadList'), 'Reset effect must NOT call loadList');
+  assert.deepEqual(resetDeps, ['activeCompanyId'], 'Reset effect must depend only on [activeCompanyId]');
+
+  // loadList and loadDetail must NOT depend on onToast or t
+  const loadListMatch = repairView.match(/const loadList = useCallback\([\s\S]*?\},\s*\[([^\]]*)\]\);/);
+  assert.ok(loadListMatch, 'Could not find loadList useCallback');
+  const loadListDeps = loadListMatch[1].split(',').map((s) => s.trim()).filter(Boolean);
+  assert.ok(!loadListDeps.includes('onToast') && !loadListDeps.includes('t'), 'loadList must not depend on onToast or t');
+  assert.deepEqual(loadListDeps, ['activeCompanyId']);
+
+  const loadDetailMatch = repairView.match(/const loadDetail = useCallback\([\s\S]*?\},\s*\[([^\]]*)\]\);/);
+  assert.ok(loadDetailMatch, 'Could not find loadDetail useCallback');
+  assert.equal(loadDetailMatch[1].trim(), '', 'loadDetail deps should be empty');
+
+  // Separate load effect calls loadList
+  assert.match(repairView, /useEffect\(\(\)\s*=>\s*\{\s*void loadList\(\);\s*\},\s*\[activeCompanyId,\s*loadList\]\);/);
+
+  // Workflow action stays in form (never calls setMode('list')); only handleDelete calls setMode('list')
+  const wfStart = repairView.indexOf('const handleWorkflowAction');
+  const wfEnd = repairView.indexOf('const handleDelete');
+  assert.ok(wfStart > 0 && wfEnd > wfStart, 'Could not slice handleWorkflowAction');
+  assert.ok(!repairView.slice(wfStart, wfEnd).includes("setMode('list')"), 'handleWorkflowAction must stay in form');
+  const delEnd = repairView.indexOf('const handlePrintPdf');
+  assert.ok(repairView.slice(wfEnd, delEnd).includes("setMode('list')"), 'handleDelete should return to list');
+});
+
+check('OdooExpensesView loaders keep onToast/t in refs so toast renders do not refetch lists', () => {
+  const expensesView = read('src/components/odoo/OdooExpensesView.tsx');
+  assert.match(expensesView, /const onToastRef = useRef\(onToast\);/);
+  assert.match(expensesView, /const tRef = useRef\(t\);/);
+  const block = expensesView.slice(
+    expensesView.indexOf('const loadListAndKpi ='),
+    expensesView.indexOf('useEffect(() => {\n    if (effectiveSubMenu === \'categories\')')
+  );
+  assert.ok(block.length > 100, 'Could not slice OdooExpensesView loader callbacks');
+  assert.doesNotMatch(block, /\[[^\]]*\b(onToast|t)\b[^\]]*\]/, 'OdooExpensesView loaders must not depend on onToast or t');
+});
+
+check('lotRequired highlights missing-lot Parts rows with red border and shows product names', () => {
+  assert.ok(repairForm.includes('highlightMissingLot'), 'Form should track highlightMissingLot state');
+  assert.ok(repairForm.includes('missingLotLineIndices'), 'Form should compute missingLotLineIndices');
+  assert.ok(repairForm.includes('data-missing-lot='), 'Parts row should expose missing-lot marker');
+  assert.ok(repairForm.includes('border-rose-500'), 'Missing lot cell should highlight with red border');
+  assert.ok(repairForm.includes("t('err.repair.lotRequired', { product:"), 'Form should pass product names to err.repair.lotRequired');
+  assert.ok(repairServer.includes('{ product: missingNames.join'), 'Server should include missing product names in err.repair.lotRequired');
+});
+
 console.log(`\nALL ${passed} REPAIR UI CHECKS PASSED`);

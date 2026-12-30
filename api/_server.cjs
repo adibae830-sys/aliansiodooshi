@@ -30296,6 +30296,27 @@ function createRepairRouter() {
             lotNumber: stockLots.lotNumber,
             expiryDate: stockLots.expiryDate
           }).from(stockLots).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(stockLots.companyId, companyId), (0, import_drizzle_orm14.inArray)(stockLots.productId, allLineProdIds))) : [];
+          const missingLotLines = lines.filter(
+            (l) => l.lineType === "add" && Number(l.qtyDemand || 0) > 0 && !l.lotId
+          );
+          if (missingLotLines.length > 0) {
+            const missingProdIds = Array.from(new Set(missingLotLines.map((l) => l.productId)));
+            const prodRows = await tx.select({ id: products.id, name: products.name }).from(products).where((0, import_drizzle_orm14.inArray)(products.id, missingProdIds));
+            const nameById = new Map(prodRows.map((p) => [p.id, p.name]));
+            const missingNames = Array.from(
+              new Set(
+                missingLotLines.map(
+                  (l) => nameById.get(l.productId) || l.description || `#${l.productId}`
+                )
+              )
+            );
+            throw appError(
+              "err.repair.lotRequired",
+              { product: missingNames.join(", ") },
+              `Lot stok komponen wajib dipilih untuk: ${missingNames.join(", ")}.`,
+              { status: 400 }
+            );
+          }
           let createdMoveCount = 0;
           for (const line of lines) {
             const qty = Number(line.qtyDemand || 0);
@@ -30303,7 +30324,12 @@ function createRepairRouter() {
             const lineType = line.lineType;
             if (lineType === "add") {
               if (!line.lotId) {
-                throw appError("err.repair.lotRequired", void 0, "Lot stok komponen wajib dipilih sebelum menyelesaikan perbaikan.", { status: 400 });
+                throw appError(
+                  "err.repair.lotRequired",
+                  { product: line.description || `#${line.productId}` },
+                  `Lot stok komponen wajib dipilih untuk: ${line.description || `#${line.productId}`}.`,
+                  { status: 400 }
+                );
               }
               const [srcLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(stockLots.id, line.lotId), (0, import_drizzle_orm14.eq)(stockLots.companyId, companyId))).for("update").limit(1);
               if (!srcLot || srcLot.productId !== line.productId) {

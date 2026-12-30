@@ -8552,8 +8552,8 @@ export const ERP_I18N: I18nDictionary = {
     en: 'Insufficient stock for lot {lot} (available {available}, required {needed}).',
   },
   'err.repair.lotRequired': {
-    id: 'Lot stok komponen wajib dipilih sebelum menyelesaikan perbaikan.',
-    en: 'Component stock lot is required before completing the repair.',
+    id: 'Lot stok komponen wajib dipilih sebelum menyelesaikan perbaikan untuk: {product}.',
+    en: 'Component stock lot is required before completing the repair for: {product}.',
   },
   'err.repair.lotInvalid': {
     id: 'Nomor lot {lot} tidak valid atau sudah digunakan untuk produk lain.',
