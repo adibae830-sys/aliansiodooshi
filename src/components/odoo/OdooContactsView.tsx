@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, Download, Plus } from 'lucide-react';
+import { ChevronDown, Download, Plus, Upload } from 'lucide-react';
 import { ErpWorkspace, Partner } from '../../types/erp';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 import { SkeletonCards } from '../ui/Skeleton';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooSelectionBar } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
+import { OdooImportDialog } from './OdooImportDialog';
 import { useI18n } from '../../lib/i18n';
 
 export type ContactsSubMenu = 'all' | 'clients' | 'suppliers';
@@ -14,14 +15,22 @@ interface OdooContactsViewProps {
   data: ErpWorkspace;
   subMenu: ContactsSubMenu;
   isLoading?: boolean;
+  canImportData?: boolean;
+  getToken?: () => Promise<string | null>;
   onOpenNewPartner: () => void;
+  onImportComplete?: () => void;
+  onToast?: (type: 'ok' | 'err', text: string) => void;
 }
 
 export function OdooContactsView({
   data,
   subMenu,
   isLoading = false,
+  canImportData = false,
+  getToken,
   onOpenNewPartner,
+  onImportComplete,
+  onToast,
 }: OdooContactsViewProps) {
   const { t } = useI18n();
   const [search, setSearch] = useState('');
@@ -30,6 +39,7 @@ export function OdooContactsView({
   const [groupBy, setGroupBy] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
 
@@ -209,6 +219,17 @@ export function OdooContactsView({
                 <Download className="w-3.5 h-3.5" />
                 <span>{t('contacts.toolbar.export')}</span>
               </button>
+              {canImportData && getToken && (
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => setShowImportModal(true)}
+                  className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{t('contacts.toolbar.import')}</span>
+                </button>
+              )}
               <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
                 {subTitleMap[subMenu]}
               </span>
@@ -393,6 +414,22 @@ export function OdooContactsView({
         onClose={() => setShowExportModal(false)}
         onExported={(msg) => setExportNotice(msg)}
       />
+
+      {canImportData && getToken && (
+        <OdooImportDialog
+          isOpen={showImportModal}
+          entity="partners"
+          entityLabel={t('contacts.title.all')}
+          activeCompanyCode={data.activeCompany?.code || '-'}
+          accentColor={accentColor}
+          getToken={getToken}
+          onClose={() => setShowImportModal(false)}
+          onImportComplete={() => {
+            onImportComplete?.();
+          }}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 }

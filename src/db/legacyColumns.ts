@@ -43,6 +43,8 @@ export function normalizeLegacyPartner(
     linkedCompanyId: null,
     address: null,
     npwp: null,
+    externalSource: null,
+    externalId: null,
   };
 }
 
@@ -94,6 +96,8 @@ export function normalizeLegacyProduct(
     ownerCompanyId: null,
     createsRepairOrder: false,
     defaultSalesTaxId: null,
+    externalSource: null,
+    externalId: null,
   };
 }
 

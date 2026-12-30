@@ -262,7 +262,7 @@ interface OdooAccountingViewProps {
       accountType?: string;
       allowReconcile?: boolean;
     }>
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onDeleteAccount: (accountId: number) => Promise<void>;
   onCreateProduct: (payload: ProductFormPayload) => Promise<number | void>;
   onUpdateProduct: (productId: number, payload: ProductFormPayload) => Promise<void>;

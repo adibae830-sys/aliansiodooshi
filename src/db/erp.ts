@@ -2738,11 +2738,13 @@ export async function createProduct(
         invoicePolicy: input.invoicePolicy || 'ordered',
         trackInventory,
         salesTaxRate:
-          input.salesTaxRate !== undefined ? Math.max(0, Math.round(Number(input.salesTaxRate))) : 12,
+          input.salesTaxRate !== undefined
+            ? Math.max(0, Math.min(100, Number(input.salesTaxRate) || 0)).toFixed(2)
+            : '12.00',
         purchaseTaxRate:
           input.purchaseTaxRate !== undefined
-            ? Math.max(0, Math.round(Number(input.purchaseTaxRate)))
-            : 12,
+            ? Math.max(0, Math.min(100, Number(input.purchaseTaxRate) || 0)).toFixed(2)
+            : '12.00',
         barcode: input.barcode?.trim() || null,
         tags: input.tags?.trim() || null,
         internalNotes: input.internalNotes?.trim() || null,
@@ -2899,11 +2901,11 @@ export async function updateProduct(userId: number, productId: number, input: Pa
       trackInventory: nextTrack,
       salesTaxRate:
         input.salesTaxRate !== undefined
-          ? Math.max(0, Math.round(Number(input.salesTaxRate)))
+          ? Math.max(0, Math.min(100, Number(input.salesTaxRate) || 0)).toFixed(2)
           : existing.salesTaxRate,
       purchaseTaxRate:
         input.purchaseTaxRate !== undefined
-          ? Math.max(0, Math.round(Number(input.purchaseTaxRate)))
+          ? Math.max(0, Math.min(100, Number(input.purchaseTaxRate) || 0)).toFixed(2)
           : existing.purchaseTaxRate,
       barcode: input.barcode !== undefined ? input.barcode?.trim() || null : existing.barcode,
       tags: input.tags !== undefined ? input.tags?.trim() || null : existing.tags,
@@ -8422,7 +8424,7 @@ export async function createPurchaseOrder(
             uom: l.uom,
             qtyOrdered: l.qtyOrdered,
             unitCost: l.unitCost,
-            taxRate: l.taxRate,
+            taxRate: Number(l.taxRate ?? 0).toFixed(2),
             subtotal: l.subtotal,
             notes: l.notes,
           }))
@@ -8777,7 +8779,7 @@ export async function updatePurchaseOrder(
               uom: l.uom,
               qtyOrdered: l.qtyOrdered,
               unitCost: l.unitCost,
-              taxRate: l.taxRate,
+              taxRate: Number(l.taxRate ?? 0).toFixed(2),
               subtotal: l.subtotal,
               notes: l.notes,
             }))
@@ -8956,7 +8958,7 @@ export async function createMaklonPoFromTradingSo(
           uom: l.uom,
           qtyOrdered: l.qtyOrdered,
           unitCost: l.unitCost,
-          taxRate: l.taxRate,
+          taxRate: Number(l.taxRate ?? 0).toFixed(2),
           subtotal: l.subtotal,
           notes: l.notes,
         }))
@@ -15696,7 +15698,7 @@ export async function createSubcontractPoFromBom(
       uom: fg?.uom || 'Unit',
       qtyOrdered: qty.toFixed(2),
       unitCost,
-      taxRate: 0,
+      taxRate: '0.00',
       subtotal: totalCost,
     });
 

@@ -249,6 +249,7 @@ import {
   resetCompanyDocumentPrintTemplate,
   upsertCompanyDocumentPrintTemplate,
 } from '../db/documentPrintTemplates.ts';
+import { createImportRouter } from './import/routes.ts';
 
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
   dotenv.config();
@@ -258,7 +259,13 @@ export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
 
-  app.use(express.json({ limit: '2mb' }));
+  const defaultJsonParser = express.json({ limit: '2mb' });
+  app.use((req, res, next) => {
+    if (/^\/api\/import\/(partners|products)\/parse-file\/?$/.test(req.path)) {
+      return next();
+    }
+    return defaultJsonParser(req, res, next);
+  });
 
   const hasConfiguredDb = () =>
     Boolean(
@@ -5820,6 +5827,7 @@ export function createApiApp(): express.Express {
   app.use('/api/expense-reports', createExpenseReportsRouter());
   app.use('/api/repair', createRepairRouter());
   app.use('/api/lookup', createLookupRouter());
+  app.use('/api/import', createImportRouter());
   registerPaginatedListRoutes(app);
 
   app.use(apiErrorMiddleware);

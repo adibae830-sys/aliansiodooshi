@@ -519,6 +519,27 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     }
   }
 
+  let hasMissingImportInfra = !existingTables.has('import_batches');
+  if (!hasMissingImportInfra) {
+    try {
+      const colRes = await pool.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND (
+             (table_name IN ('partners', 'products') AND column_name = 'external_id')
+             OR (table_name = 'products' AND column_name IN ('sales_tax_rate', 'purchase_tax_rate') AND data_type = 'numeric')
+             OR (table_name = 'purchase_order_lines' AND column_name = 'tax_rate' AND data_type = 'numeric')
+           )`
+      );
+      if (Number(colRes.rows[0]?.cnt || 0) < 5) {
+        hasMissingImportInfra = true;
+      }
+    } catch {
+      // Ignore if information_schema check isn't readable
+    }
+  }
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -540,7 +561,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasNonNullableExpensePublicUrl &&
     !hasMissingExpenseReports &&
     !hasMissingRepair &&
-    !hasMissingRepairParity
+    !hasMissingRepairParity &&
+    !hasMissingImportInfra
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -779,6 +801,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlRepairParity);
     }
+    if (hasMissingImportInfra) {
+      const sqlImportInfra = await readMigrationSqlFile('032_import_infrastructure.sql');
+      if (!sqlImportInfra) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 032_import_infrastructure.sql belum diterapkan di database. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlImportInfra);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -824,7 +857,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                                             ? 'Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda.'
                                             : hasMissingRepairParity
                                               ? 'Migrasi Paritas Repair Odoo (029) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda.'
-                                              : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
+                                              : hasMissingImportInfra
+                                                ? 'Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda.'
+                                                : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }

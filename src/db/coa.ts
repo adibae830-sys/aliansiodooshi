@@ -701,6 +701,13 @@ export async function importChartAccounts(
     throw new Error('Tidak ada baris akun valid untuk diimpor.');
   }
 
+  const MAX_COA_IMPORT_BATCH = 500;
+  if (rows.length > MAX_COA_IMPORT_BATCH) {
+    throw new Error(
+      `Maksimal ${MAX_COA_IMPORT_BATCH} baris per batch impor COA (diterima ${rows.length} baris). Bagi berkas menjadi beberapa batch.`
+    );
+  }
+
   const mcReady = isMultiCompanySchemaReady();
   const whereClause = coaScopeWhere(userId, companyId);
   const existingRows = mcReady
@@ -712,13 +719,31 @@ export async function importChartAccounts(
 
   let inserted = 0;
   let updated = 0;
+  let skipped = 0;
+  const errors: Array<{ row: number; reason: string }> = [];
 
   await db.transaction(async (tx) => {
-    for (const row of rows.slice(0, 200)) {
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
       const code = String(row.code || '').trim().slice(0, 24);
       const name = String(row.name || '').trim().slice(0, 120);
       const accountType = String(row.accountType || 'Aktiva Lancar').trim().slice(0, 60);
-      if (!code || !name) continue;
+      if (!code || !name) {
+        skipped += 1;
+        errors.push({
+          row: i + 1,
+          reason: !code ? 'Kode akun kosong.' : 'Nama akun kosong.',
+        });
+        continue;
+      }
+      if (/^[=+\-@\t\r]/.test(code) || /^[=+\-@\t\r]/.test(name)) {
+        skipped += 1;
+        errors.push({
+          row: i + 1,
+          reason: 'Kode/nama akun tidak boleh diawali karakter formula (=, +, -, @).',
+        });
+        continue;
+      }
       const allowReconcile =
         accountType === 'Bank dan Tunai' ? false : Boolean(row.allowReconcile);
 
@@ -759,11 +784,17 @@ export async function importChartAccounts(
     userId: auditCtx?.actorUserId ?? userId,
     action: isCrossCo ? 'cross_company_finance_coa' : 'manage_coa_import',
     entityType: 'chart_of_account',
-    summary: `${isCrossCo ? '[Cross-Company Finance] ' : ''}Impor massal COA: ${inserted} ditambah, ${updated} diperbarui`,
-    afterJson: JSON.stringify({ inserted, updated, crossCompanyFinance: isCrossCo }),
+    summary: `${isCrossCo ? '[Cross-Company Finance] ' : ''}Impor massal COA: ${inserted} ditambah, ${updated} diperbarui, ${skipped} dilewati (total ${rows.length})`,
+    afterJson: JSON.stringify({
+      totalReceived: rows.length,
+      inserted,
+      updated,
+      skipped,
+      crossCompanyFinance: isCrossCo,
+    }),
   });
 
-  return { inserted, updated };
+  return { totalReceived: rows.length, inserted, updated, skipped, errors };
 }
 
 export async function deleteChartAccount(

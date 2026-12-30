@@ -179,6 +179,7 @@ export const MODULE_ACTION_CATALOG: Record<
     { key: 'edit', label: 'Ubah Konfigurasi Perusahaan' },
     { key: 'manage_companies', label: 'Kelola Badan Hukum' },
     { key: 'manage_users', label: 'Kelola User & Matriks Akses' },
+    { key: 'import_data', label: 'Impor & Batalkan Batch Data' },
   ],
 };
 
@@ -315,7 +316,7 @@ export function defaultActionsForRole(
               'configure',
             ],
         contacts: ['view', 'create', 'edit'],
-        settings: ['view', 'edit', 'manage_companies', 'manage_users'],
+        settings: ['view', 'edit', 'manage_companies', 'manage_users', 'import_data'],
       };
     case 'sales':
       return {

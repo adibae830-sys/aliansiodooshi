@@ -5386,7 +5386,17 @@ export default function App() {
               data={workspace}
               subMenu={subMenuMap.contacts as ContactsSubMenu}
               isLoading={isModuleLoading('contacts')}
+              canImportData={
+                workspace.activeCompany?.role === 'admin' ||
+                workspace.user?.role === 'admin' ||
+                Boolean(workspace.activeCompany?.allowedActions?.settings?.includes('import_data'))
+              }
+              getToken={getToken}
               onOpenNewPartner={() => setModal({ type: 'new_partner' })}
+              onImportComplete={() => {
+                refreshAfterMutation({ tables: ['partners'] });
+              }}
+              onToast={showToast}
             />
           )}
 

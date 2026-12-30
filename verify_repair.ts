@@ -803,7 +803,7 @@ function runChecks() {
   assert.match(routerCode, /err\.repair\.emptyEndWarning/);
   assert.match(routerCode, /state: 'confirmed',\s*planningStatus: 'not_applicable'/);
   const schemaCode = readText('src/db/schema.ts');
-  assert.equal((schemaCode.match(/taxRate: numeric\('tax_rate', \{ precision: 5, scale: 2 \}\)/g) || []).length, 4, 'sales_order_lines, invoice_lines, repair_order_lines, repair_order_operations must all use numeric(5,2)');
+  assert.equal((schemaCode.match(/taxRate: numeric\('tax_rate', \{ precision: 5, scale: 2 \}\)/g) || []).length, 5, 'sales_order_lines, purchase_order_lines, invoice_lines, repair_order_lines, repair_order_operations must all use numeric(5,2)');
   const mig031 = readText('src/db/migrations/031_decimal_tax_rate.sql');
   assert.match(mig031, /ALTER TABLE sales_order_lines/);
   assert.match(mig031, /ALTER TABLE invoice_lines/);

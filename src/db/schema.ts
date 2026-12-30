@@ -206,6 +206,8 @@ export const partners = pgTable('partners', {
   npwp: text('npwp'),
   bpomRegPrefix: text('bpom_reg_prefix'),
   notes: text('notes'),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -237,8 +239,8 @@ export const products = pgTable('products', {
   canPurchase: boolean('can_purchase').notNull().default(true),
   invoicePolicy: text('invoice_policy').notNull().default('ordered'),
   trackInventory: boolean('track_inventory').notNull().default(true),
-  salesTaxRate: integer('sales_tax_rate').notNull().default(12),
-  purchaseTaxRate: integer('purchase_tax_rate').notNull().default(12),
+  salesTaxRate: numeric('sales_tax_rate', { precision: 5, scale: 2 }).notNull().default('12'),
+  purchaseTaxRate: numeric('purchase_tax_rate', { precision: 5, scale: 2 }).notNull().default('12'),
   defaultSalesTaxId: integer('default_sales_tax_id'),
   barcode: text('barcode'),
   tags: text('tags'),
@@ -255,6 +257,8 @@ export const products = pgTable('products', {
   expenseAccount: text('expense_account'),
   efakturCode: text('efaktur_code').notNull().default('000000 - Barang'),
   isFavorite: boolean('is_favorite').notNull().default(false),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -1226,7 +1230,7 @@ export const purchaseOrderLines = pgTable('purchase_order_lines', {
   uom: text('uom').notNull().default('Unit'),
   qtyOrdered: numeric('qty_ordered', { precision: 12, scale: 2 }).notNull().default('0'),
   unitCost: integer('unit_cost').notNull().default(0),
-  taxRate: integer('tax_rate').notNull().default(0),
+  taxRate: numeric('tax_rate', { precision: 5, scale: 2 }).notNull().default('0'),
   subtotal: integer('subtotal').notNull().default(0),
   notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow(),
@@ -2391,4 +2395,40 @@ export const repairMessages = pgTable('repair_messages', {
   trackingJson: text('tracking_json'),
   createdAt: timestamp('created_at').defaultNow(),
 });
+
+// ============================================================================
+// ODOO DATA IMPORT INFRASTRUCTURE (MIGRATION 032)
+// ============================================================================
+
+export const importBatches = pgTable('import_batches', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  entityType: text('entity_type').notNull(),
+  batchCode: text('batch_code').notNull(),
+  externalSource: text('external_source').notNull(),
+  fileName: text('file_name'),
+  fileSha256: text('file_sha256'),
+  status: text('status').notNull().default('previewed'), // 'previewed' | 'committing' | 'completed' | 'partial' | 'rolled_back' | 'failed'
+  totalRows: integer('total_rows').notNull().default(0),
+  insertedCount: integer('inserted_count').notNull().default(0),
+  updatedCount: integer('updated_count').notNull().default(0),
+  skippedCount: integer('skipped_count').notNull().default(0),
+  failedCount: integer('failed_count').notNull().default(0),
+  shareToAllCompanies: boolean('share_to_all_companies').notNull().default(false),
+  allowSkuFallback: boolean('allow_sku_fallback').notNull().default(false),
+  errorSummaryJson: text('error_summary_json'),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  committedAt: timestamp('committed_at'),
+  rolledBackAt: timestamp('rolled_back_at'),
+  rolledBackByUserId: integer('rolled_back_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 

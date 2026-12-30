@@ -330,6 +330,7 @@ const CLIENT_ACTION_CATALOG: Record<
     { key: 'edit', label: 'Ubah Setting' },
     { key: 'manage_companies', label: 'Kelola PT' },
     { key: 'manage_users', label: 'Kelola User' },
+    { key: 'import_data', label: 'Impor Data' },
   ],
 };
 

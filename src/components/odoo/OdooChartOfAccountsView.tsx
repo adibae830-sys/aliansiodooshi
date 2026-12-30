@@ -93,7 +93,7 @@ interface OdooChartOfAccountsViewProps {
       accountType?: string;
       allowReconcile?: boolean;
     }>
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onDeleteAccount: (accountId: number) => Promise<void>;
 }
 
@@ -1185,8 +1185,8 @@ export function OdooChartOfAccountsView({
               <button
                 disabled={busyId === 'import-coa' || parsedImportPreview.length === 0}
                 onClick={async () => {
-                  await onImportAccounts(parsedImportPreview);
-                  setShowImportModal(false);
+                  const ok = await onImportAccounts(parsedImportPreview);
+                  if (ok !== false) setShowImportModal(false);
                 }}
                 className="px-4 py-1.5 text-white font-semibold rounded disabled:opacity-50"
                 style={{ backgroundColor: accentColor }}
