@@ -38883,16 +38883,17 @@ var PRODUCT_TEMPLATE_HEADERS = [
   "external_id",
   "sku",
   "name",
+  "product_type",
   "category",
   "ownership",
   "owner_partner_external_id",
   "uom",
-  "unit_cost",
   "sale_price",
+  "unit_cost",
   "currency",
   "min_stock",
-  "product_type",
   "requires_lot",
+  "shelf_life_days",
   "can_sell",
   "can_purchase",
   "sales_tax_rate",
@@ -38936,78 +38937,92 @@ function validateForeignCurrencyRejected(raw) {
   return `Mata uang "${s}" ditolak. Hanya IDR yang didukung saat impor.`;
 }
 var UOM_MAP = {
-  unit: "Unit",
-  units: "Unit",
-  pcs: "Unit",
-  pc: "Unit",
-  piece: "Unit",
-  pieces: "Unit",
-  buah: "Unit",
-  ea: "Unit",
-  each: "Unit",
-  kg: "Kg",
-  kilogram: "Kg",
-  kilograms: "Kg",
-  kilo: "Kg",
-  g: "Gram",
-  gr: "Gram",
-  gram: "Gram",
-  grams: "Gram",
+  unit: "pcs",
+  units: "pcs",
+  "unit(s)": "pcs",
+  pcs: "pcs",
+  pc: "pcs",
+  piece: "pcs",
+  pieces: "pcs",
+  buah: "pcs",
+  ea: "pcs",
+  each: "pcs",
+  kg: "kg",
+  kgs: "kg",
+  kilogram: "kg",
+  kilograms: "kg",
+  kilo: "kg",
+  g: "gram",
+  gr: "gram",
+  gm: "gram",
+  gram: "gram",
+  grams: "gram",
   mg: "mg",
   milligram: "mg",
-  l: "Liter",
-  lt: "Liter",
-  ltr: "Liter",
-  liter: "Liter",
-  litre: "Liter",
-  liters: "Liter",
+  miligram: "mg",
+  l: "liter",
+  lt: "liter",
+  ltr: "liter",
+  liter: "liter",
+  litre: "liter",
+  liters: "liter",
+  litres: "liter",
   ml: "ml",
   milliliter: "ml",
   mililiter: "ml",
-  box: "Box",
-  boxes: "Box",
-  dus: "Box",
-  kotak: "Box",
-  carton: "Karton",
-  karton: "Karton",
-  ctn: "Karton",
-  bottle: "Botol",
-  botol: "Botol",
-  btl: "Botol",
-  sachet: "Sachet",
-  sac: "Sachet",
-  pack: "Pack",
-  pak: "Pack",
-  set: "Set",
-  roll: "Roll",
-  rol: "Roll",
-  strip: "Strip",
-  blister: "Blister",
-  kapsul: "Kapsul",
-  capsule: "Kapsul",
-  capsules: "Kapsul",
-  tablet: "Tablet",
-  tab: "Tablet",
-  jar: "Jar",
-  pouch: "Pouch",
-  drum: "Drum",
-  zak: "Zak",
-  sak: "Zak",
-  bag: "Bag",
-  meter: "Meter",
-  m: "Meter",
-  hour: "Jam",
-  hours: "Jam",
-  jam: "Jam",
-  hr: "Jam",
-  service: "Jasa",
-  jasa: "Jasa"
+  box: "box",
+  boxes: "box",
+  dus: "box",
+  kotak: "box",
+  carton: "karton",
+  karton: "karton",
+  ctn: "karton",
+  bottle: "botol",
+  bottles: "botol",
+  botol: "botol",
+  btl: "botol",
+  sachet: "sachet",
+  sac: "sachet",
+  pack: "pack",
+  packs: "pack",
+  pak: "pack",
+  set: "set",
+  sets: "set",
+  roll: "roll",
+  rolls: "roll",
+  rol: "roll",
+  strip: "strip",
+  strips: "strip",
+  blister: "blister",
+  kapsul: "kapsul",
+  capsule: "kapsul",
+  capsules: "kapsul",
+  tablet: "tablet",
+  tablets: "tablet",
+  tab: "tablet",
+  jar: "jar",
+  jars: "jar",
+  pouch: "pouch",
+  drum: "drum",
+  zak: "zak",
+  sak: "zak",
+  bag: "bag",
+  bags: "bag",
+  meter: "meter",
+  meters: "meter",
+  m: "meter",
+  hour: "jam",
+  hours: "jam",
+  jam: "jam",
+  hr: "jam",
+  hrs: "jam",
+  service: "jasa",
+  jasa: "jasa"
 };
 function normalizeImportUom(raw) {
   const s = cleanCellString(raw);
-  if (!s) return "Unit";
-  const mapped = UOM_MAP[s.toLowerCase()];
-  return mapped || s;
+  if (!s) return null;
+  return UOM_MAP[s.toLowerCase()] ?? null;
 }
 var CATEGORY_MAP = {
   finished_good: "finished_good",
@@ -39313,7 +39328,9 @@ function validateProductImportRow(raw, rowNumber, options) {
     issues.push({ row: rowNumber, externalId, field, code, message });
   };
   if (!externalId) {
-    pushIssue("external_id", "EXTERNAL_ID_REQUIRED", "external_id wajib diisi.");
+    if (!options?.allowEmptyExternalIdForSkuMatch) {
+      pushIssue("external_id", "EXTERNAL_ID_REQUIRED", "external_id wajib diisi.");
+    }
   } else if (externalId.length > 120) {
     pushIssue("external_id", "TOO_LONG", "external_id maksimal 120 karakter.");
   } else {
@@ -39377,19 +39394,37 @@ function validateProductImportRow(raw, rowNumber, options) {
     );
   }
   const rawUom = getField(raw, ["uom", "uom_id"]);
+  const rawUomStr = cleanCellString(rawUom);
   const uom = normalizeImportUom(rawUom);
-  if (uom.length > 40) {
-    pushIssue("uom", "TOO_LONG", "UoM maksimal 40 karakter.");
+  if (!rawUomStr) {
+    pushIssue("uom", "INVALID_UOM", "uom wajib diisi sesuai kamus UoM (mis. pcs, kg, gram, liter, botol).");
   } else {
-    const fc = checkTextFormulaInjection(uom);
-    if (!fc.ok) pushIssue("uom", "FORMULA_INJECTION", fc.reason);
+    const fc = checkTextFormulaInjection(rawUomStr);
+    if (!fc.ok) {
+      pushIssue("uom", "FORMULA_INJECTION", fc.reason);
+    } else if (!uom) {
+      pushIssue(
+        "uom",
+        "INVALID_UOM",
+        `uom "${rawUomStr}" tidak dikenali dalam kamus UoM (mis. pcs, kg, gram, liter, botol, box, karton).`
+      );
+    }
   }
-  const unitCostRes = parseImportNumber(getField(raw, ["unit_cost", "standard_price"]), numberFormat);
+  const unitCostRes = parseImportNumber(
+    getField(raw, ["unit_cost", "cost_price", "standard_price"]),
+    numberFormat
+  );
   if (!unitCostRes.ok) pushIssue("unit_cost", "INVALID_NUMBER", unitCostRes.reason);
   else if (unitCostRes.value < 0) pushIssue("unit_cost", "NEGATIVE_VALUE", "unit_cost tidak boleh negatif.");
+  else if (!Number.isInteger(unitCostRes.value)) {
+    pushIssue("unit_cost", "DECIMAL_NOT_ALLOWED", "unit_cost/cost_price harus berupa bilangan bulat IDR (nilai desimal ditolak).");
+  }
   const salePriceRes = parseImportNumber(getField(raw, ["sale_price", "list_price"]), numberFormat);
   if (!salePriceRes.ok) pushIssue("sale_price", "INVALID_NUMBER", salePriceRes.reason);
   else if (salePriceRes.value < 0) pushIssue("sale_price", "NEGATIVE_VALUE", "sale_price tidak boleh negatif.");
+  else if (!Number.isInteger(salePriceRes.value)) {
+    pushIssue("sale_price", "DECIMAL_NOT_ALLOWED", "sale_price harus berupa bilangan bulat IDR (nilai desimal ditolak).");
+  }
   const minStockRes = parseImportNumber(getField(raw, ["min_stock"]), numberFormat);
   if (!minStockRes.ok) pushIssue("min_stock", "INVALID_NUMBER", minStockRes.reason);
   else if (minStockRes.value < 0) pushIssue("min_stock", "NEGATIVE_VALUE", "min_stock tidak boleh negatif.");
@@ -39417,21 +39452,51 @@ function validateProductImportRow(raw, rowNumber, options) {
   } else {
     requiresLot = requiresLotRes.value;
   }
+  const rawShelfLife = getField(raw, ["shelf_life_days", "expiry_days", "expiration_time"]);
+  const rawShelfLifeStr = cleanCellString(rawShelfLife);
+  let shelfLifeDays = null;
+  if (!rawShelfLifeStr) {
+    if (requiresLot) {
+      pushIssue(
+        "shelf_life_days",
+        "SHELF_LIFE_REQUIRED",
+        "Produk dengan requires_lot=true wajib mengisi shelf_life_days (bilangan bulat positif hari)."
+      );
+    }
+  } else {
+    const slRes = parseImportNumber(rawShelfLife, numberFormat);
+    if (!slRes.ok) {
+      pushIssue("shelf_life_days", "INVALID_SHELF_LIFE", slRes.reason);
+    } else if (!Number.isInteger(slRes.value) || slRes.value <= 0 || slRes.value > 36500) {
+      pushIssue(
+        "shelf_life_days",
+        "INVALID_SHELF_LIFE",
+        "shelf_life_days harus berupa bilangan bulat positif antara 1 sampai 36500 hari."
+      );
+    } else {
+      shelfLifeDays = slRes.value;
+    }
+  }
   const canSellRes = parseImportBoolean(getField(raw, ["can_sell", "sale_ok"]), true);
   if (!canSellRes.ok) pushIssue("can_sell", "INVALID_BOOLEAN", canSellRes.reason);
   const canPurchaseRes = parseImportBoolean(getField(raw, ["can_purchase", "purchase_ok"]), true);
   if (!canPurchaseRes.ok) pushIssue("can_purchase", "INVALID_BOOLEAN", canPurchaseRes.reason);
-  const salesTaxRaw = getField(raw, ["sales_tax_rate"]);
+  const unifiedTaxRaw = getField(raw, ["tax_rate"]);
+  const salesTaxRaw = cleanCellString(getField(raw, ["sales_tax_rate"])) !== "" ? getField(raw, ["sales_tax_rate"]) : unifiedTaxRaw;
   const salesTaxRes = cleanCellString(salesTaxRaw) === "" ? { ok: true, value: 12 } : parseImportNumber(salesTaxRaw, numberFormat);
   if (!salesTaxRes.ok) pushIssue("sales_tax_rate", "INVALID_NUMBER", salesTaxRes.reason);
   else if (salesTaxRes.value < 0 || salesTaxRes.value > 100) {
     pushIssue("sales_tax_rate", "OUT_OF_RANGE", "sales_tax_rate harus di antara 0 dan 100.");
+  } else if (Math.abs(salesTaxRes.value * 100 - Math.round(salesTaxRes.value * 100)) > 1e-6) {
+    pushIssue("sales_tax_rate", "TOO_MANY_DECIMALS", "sales_tax_rate maksimal 2 angka desimal (NUMERIC(5,2)).");
   }
-  const purchaseTaxRaw = getField(raw, ["purchase_tax_rate"]);
+  const purchaseTaxRaw = cleanCellString(getField(raw, ["purchase_tax_rate"])) !== "" ? getField(raw, ["purchase_tax_rate"]) : unifiedTaxRaw;
   const purchaseTaxRes = cleanCellString(purchaseTaxRaw) === "" ? { ok: true, value: 12 } : parseImportNumber(purchaseTaxRaw, numberFormat);
   if (!purchaseTaxRes.ok) pushIssue("purchase_tax_rate", "INVALID_NUMBER", purchaseTaxRes.reason);
   else if (purchaseTaxRes.value < 0 || purchaseTaxRes.value > 100) {
     pushIssue("purchase_tax_rate", "OUT_OF_RANGE", "purchase_tax_rate harus di antara 0 dan 100.");
+  } else if (Math.abs(purchaseTaxRes.value * 100 - Math.round(purchaseTaxRes.value * 100)) > 1e-6) {
+    pushIssue("purchase_tax_rate", "TOO_MANY_DECIMALS", "purchase_tax_rate maksimal 2 angka desimal (NUMERIC(5,2)).");
   }
   const checkOptionalText = (field, aliases, maxLen) => {
     const val = cleanCellString(getField(raw, aliases));
@@ -39450,7 +39515,8 @@ function validateProductImportRow(raw, rowNumber, options) {
   const barcode = checkOptionalText("barcode", ["barcode"], 80);
   const tags = checkOptionalText("tags", ["tags"], 300);
   const internalNotes = checkOptionalText("internal_notes", ["internal_notes", "description"], 2e3);
-  if (issues.length > 0 || !category || !ownership || !productType) {
+  checkOptionalText("bpom_reg_number", ["bpom_reg_number"], 80);
+  if (issues.length > 0 || !category || !ownership || !productType || !uom) {
     return { ok: false, issues };
   }
   return {
@@ -39465,11 +39531,12 @@ function validateProductImportRow(raw, rowNumber, options) {
       ownership,
       ownerPartnerExternalId: ownerPartnerExternalId || null,
       uom,
-      unitCost: unitCostRes.ok ? Math.round(unitCostRes.value) : 0,
-      salePrice: salePriceRes.ok ? Math.round(salePriceRes.value) : 0,
+      unitCost: unitCostRes.ok ? unitCostRes.value : 0,
+      salePrice: salePriceRes.ok ? salePriceRes.value : 0,
       minStock: minStockRes.ok ? Math.round(minStockRes.value * 100) / 100 : 0,
       productType,
       requiresLot,
+      shelfLifeDays,
       trackInventory: productType !== "service" && requiresLot,
       canSell: canSellRes.ok ? canSellRes.value : true,
       canPurchase: canPurchaseRes.ok ? canPurchaseRes.value : true,
@@ -39481,6 +39548,41 @@ function validateProductImportRow(raw, rowNumber, options) {
       isShared: Boolean(options?.shareToAllCompanies)
     }
   };
+}
+function findBlockingNewerBatch(target, newerCandidatesNewestFirst) {
+  const targetIdSet = new Set(target.targetIds);
+  const targetExtSet = new Set((target.targetExternalIds || []).filter(Boolean));
+  for (const cand of newerCandidatesNewestFirst) {
+    if (cand.id === target.id) continue;
+    if (cand.companyId !== target.companyId) continue;
+    if (cand.entityType !== target.entityType) continue;
+    if (String(cand.status || "").toLowerCase() === "rolled_back") continue;
+    if (Array.isArray(cand.touchedIds)) {
+      if (cand.touchedIds.some((id) => targetIdSet.has(id))) {
+        return {
+          batchCode: cand.batchCode,
+          reason: "overlap_id",
+          message: `Rollback ditolak: ada batch lebih baru yang mengubah baris yang sama. Batalkan batch ${cand.batchCode} lebih dulu.`
+        };
+      }
+      if (Array.isArray(cand.touchedExternalIds) && cand.touchedExternalIds.some((ext) => ext && targetExtSet.has(ext))) {
+        return {
+          batchCode: cand.batchCode,
+          reason: "overlap_external_id",
+          message: `Rollback ditolak: ada batch lebih baru yang mengubah baris yang sama. Batalkan batch ${cand.batchCode} lebih dulu.`
+        };
+      }
+      continue;
+    }
+    if (cand.updatedCount > 0 && (targetIdSet.size > 0 || targetExtSet.size > 0)) {
+      return {
+        batchCode: cand.batchCode,
+        reason: "legacy_untracked_update",
+        message: `Rollback ditolak: batch lebih baru tidak memiliki daftar baris terdampak lengkap. Batalkan batch ${cand.batchCode} lebih dulu.`
+      };
+    }
+  }
+  return null;
 }
 function buildCsvTemplateString(entity) {
   if (entity === "partners") {
@@ -39503,26 +39605,27 @@ ${example2}
   }
   const header = PRODUCT_TEMPLATE_HEADERS.join(",");
   const example = [
-    "odoo_prod_201",
-    "FG-HERB-001",
-    '"Ekstrak Temulawak Kapsul 500mg"',
+    "odoo_prod_contoh_001",
+    "CONTOH-FG-001",
+    '"CONTOH - Kapsul Herbal Fiktif 500mg"',
+    "goods",
     "finished_good",
     "factory",
     "",
-    "Botol",
-    "25000",
+    "botol",
     "45000",
+    "25000",
     "IDR",
     "100",
-    "goods",
     "true",
+    "730",
     "true",
     "true",
     "11.00",
     "11.00",
-    "8991234567890",
-    "herbal,kapsul",
-    '"Contoh baris - hapus sebelum impor"'
+    "8990000000001",
+    "contoh,herbal",
+    '"CONTOH BARIS FIKTIF - hapus atau ganti sebelum impor"'
   ].join(",");
   return `\uFEFF${header}
 ${example}
@@ -39751,6 +39854,8 @@ async function commitPartnersImportBatch(tx, ctx, rawRows, options) {
   let inserted = 0;
   let updated = 0;
   let skipped = 0;
+  const touchedIds = [];
+  const touchedExternalIds = [];
   for (const row of validRows) {
     const existing = existingByExtId.get(row.externalId);
     if (existing) {
@@ -39766,9 +39871,11 @@ async function commitPartnersImportBatch(tx, ctx, rawRows, options) {
         notes: row.notes,
         isShared: row.isShared
       }).where((0, import_drizzle_orm22.and)((0, import_drizzle_orm22.eq)(partners.id, existing.id), (0, import_drizzle_orm22.eq)(partners.companyId, ctx.activeCompanyId)));
+      touchedIds.push(existing.id);
+      if (row.externalId) touchedExternalIds.push(row.externalId);
       updated++;
     } else {
-      await tx.insert(partners).values({
+      const [insertedRow] = await tx.insert(partners).values({
         userId: ctx.workspaceUserId,
         companyId: ctx.activeCompanyId,
         isShared: row.isShared,
@@ -39783,7 +39890,9 @@ async function commitPartnersImportBatch(tx, ctx, rawRows, options) {
         notes: row.notes,
         externalSource,
         externalId: row.externalId
-      });
+      }).returning({ id: partners.id });
+      if (insertedRow?.id) touchedIds.push(insertedRow.id);
+      if (row.externalId) touchedExternalIds.push(row.externalId);
       inserted++;
     }
   }
@@ -39824,7 +39933,9 @@ async function commitPartnersImportBatch(tx, ctx, rawRows, options) {
       updated,
       skipped,
       failed,
-      shareToAllCompanies: shareToAll
+      shareToAllCompanies: shareToAll,
+      touchedIds,
+      touchedExternalIds
     })
   });
   return {
@@ -39848,18 +39959,42 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
   const rowOffset = Math.max(0, Math.floor(Number(options?.rowOffset || 0)));
   const parsed = [];
   const seenExtIds = /* @__PURE__ */ new Set();
+  const seenSkus = /* @__PURE__ */ new Set();
   const extIdsToLookup = [];
-  const skusToLookup = [];
+  const lowerSkusToLookup = [];
   const ownerPartnerExtIds = /* @__PURE__ */ new Set();
   for (let i = 0; i < rawRows.length; i++) {
     const rowNum = rowOffset + i + 2;
     const res = validateProductImportRow(rawRows[i] || {}, rowNum, {
       numberFormat: options?.numberFormat || "en-US",
-      shareToAllCompanies: shareToAll
+      shareToAllCompanies: shareToAll,
+      allowEmptyExternalIdForSkuMatch: true
     });
     const rawExtId = res.data?.externalId || res.issues[0]?.externalId || "";
     if (res.ok && res.data) {
-      if (seenExtIds.has(res.data.externalId)) {
+      if (res.data.externalId) {
+        if (seenExtIds.has(res.data.externalId)) {
+          parsed.push({
+            rowNumber: rowNum,
+            rawExtId: res.data.externalId,
+            ok: false,
+            issues: [
+              {
+                row: rowNum,
+                externalId: res.data.externalId,
+                field: "external_id",
+                code: "DUPLICATE_IN_FILE",
+                message: `external_id "${res.data.externalId}" duplikat di dalam batch.`
+              }
+            ]
+          });
+          continue;
+        }
+        seenExtIds.add(res.data.externalId);
+        extIdsToLookup.push(res.data.externalId);
+      }
+      const lowerSku = res.data.sku.toLowerCase();
+      if (seenSkus.has(lowerSku)) {
         parsed.push({
           rowNumber: rowNum,
           rawExtId: res.data.externalId,
@@ -39868,17 +40003,16 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
             {
               row: rowNum,
               externalId: res.data.externalId,
-              field: "external_id",
-              code: "DUPLICATE_IN_FILE",
-              message: `external_id "${res.data.externalId}" duplikat di dalam batch.`
+              field: "sku",
+              code: "DUPLICATE_SKU_IN_FILE",
+              message: `SKU "${res.data.sku}" duplikat di dalam berkas.`
             }
           ]
         });
         continue;
       }
-      seenExtIds.add(res.data.externalId);
-      extIdsToLookup.push(res.data.externalId);
-      if (allowSkuFallback) skusToLookup.push(res.data.sku);
+      seenSkus.add(lowerSku);
+      lowerSkusToLookup.push(lowerSku);
       if (res.data.ownerPartnerExternalId) {
         ownerPartnerExtIds.add(res.data.ownerPartnerExternalId);
       }
@@ -39892,8 +40026,11 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
         (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId)
       )
     ) : Promise.resolve([]),
-    allowSkuFallback && skusToLookup.length > 0 ? tx.select({ id: products.id, sku: products.sku, name: products.name, externalId: products.externalId }).from(products).where(
-      (0, import_drizzle_orm22.and)((0, import_drizzle_orm22.inArray)(products.sku, skusToLookup), (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId))
+    lowerSkusToLookup.length > 0 ? tx.select({ id: products.id, sku: products.sku, name: products.name, externalId: products.externalId }).from(products).where(
+      (0, import_drizzle_orm22.and)(
+        (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, lowerSkusToLookup),
+        (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId)
+      )
     ) : Promise.resolve([]),
     ownerPartnerExtIds.size > 0 ? tx.select({ id: partners.id, externalId: partners.externalId }).from(partners).where(
       (0, import_drizzle_orm22.and)(
@@ -39948,8 +40085,29 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
       });
       continue;
     }
-    const matchExt = byExtId.get(p.data.externalId);
+    const matchExt = p.data.externalId ? byExtId.get(p.data.externalId) : void 0;
+    const matchSku = bySku.get(p.data.sku.toLowerCase());
     if (matchExt) {
+      if (matchSku && matchSku.id !== matchExt.id) {
+        const skuErr = {
+          row: p.rowNumber,
+          externalId: p.data.externalId,
+          field: "sku",
+          code: "SKU_ALREADY_EXISTS",
+          message: `SKU "${p.data.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`
+        };
+        failed++;
+        allIssues.push(skuErr);
+        previewRows.push({
+          rowNumber: p.rowNumber,
+          externalId: p.data.externalId,
+          label: `${p.data.sku} \u2014 ${p.data.name}`,
+          action: "error",
+          matchedBy: null,
+          issues: [skuErr]
+        });
+        continue;
+      }
       willUpdate++;
       previewRows.push({
         rowNumber: p.rowNumber,
@@ -39962,18 +40120,71 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
       });
       continue;
     }
-    const matchSku = allowSkuFallback ? bySku.get(p.data.sku.toLowerCase()) : void 0;
+    if (!p.data.externalId) {
+      if (matchSku) {
+        willUpdate++;
+        skuFallbackCount++;
+        previewRows.push({
+          rowNumber: p.rowNumber,
+          externalId: "-",
+          label: `${p.data.sku} \u2014 ${p.data.name}`,
+          action: "update",
+          matchedBy: "sku_fallback",
+          note: `Cocok via SKU: produk #${matchSku.id} (${matchSku.name}) \u2014 butuh konfirmasi.`,
+          issues: []
+        });
+        continue;
+      }
+      const extErr = {
+        row: p.rowNumber,
+        externalId: "",
+        field: "external_id",
+        code: "EXTERNAL_ID_REQUIRED",
+        message: "external_id wajib diisi untuk produk baru (hanya boleh kosong jika SKU cocok dengan produk yang sudah ada)."
+      };
+      failed++;
+      allIssues.push(extErr);
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: "-",
+        label: `${p.data.sku} \u2014 ${p.data.name}`,
+        action: "error",
+        matchedBy: null,
+        issues: [extErr]
+      });
+      continue;
+    }
     if (matchSku) {
-      willUpdate++;
-      skuFallbackCount++;
+      if (allowSkuFallback) {
+        willUpdate++;
+        skuFallbackCount++;
+        previewRows.push({
+          rowNumber: p.rowNumber,
+          externalId: p.data.externalId,
+          label: `${p.data.sku} \u2014 ${p.data.name}`,
+          action: "update",
+          matchedBy: "sku_fallback",
+          note: `Cocok via SKU: produk #${matchSku.id} (${matchSku.name}) \u2014 butuh konfirmasi.`,
+          issues: []
+        });
+        continue;
+      }
+      const skuErr = {
+        row: p.rowNumber,
+        externalId: p.data.externalId,
+        field: "sku",
+        code: "SKU_ALREADY_EXISTS",
+        message: `SKU "${p.data.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`
+      };
+      failed++;
+      allIssues.push(skuErr);
       previewRows.push({
         rowNumber: p.rowNumber,
         externalId: p.data.externalId,
         label: `${p.data.sku} \u2014 ${p.data.name}`,
-        action: "update",
-        matchedBy: "sku_fallback",
-        note: `FALLBACK SKU: cocok ke produk #${matchSku.id} (${matchSku.name}) \u2014 butuh konfirmasi.`,
-        issues: []
+        action: "error",
+        matchedBy: null,
+        issues: [skuErr]
       });
       continue;
     }
@@ -40013,6 +40224,7 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
   const externalSource = buildBatchExternalSource("products", batchCode);
   const shareToAll = Boolean(options.shareToAllCompanies);
   const allowSkuFallback = Boolean(options.allowSkuFallback && options.confirmSkuFallback);
+  const confirmSkuFallback = Boolean(options.confirmSkuFallback);
   const rowOffset = Math.max(0, Math.floor(Number(options.rowOffset || 0)));
   const [existingBatch] = await tx.select().from(importBatches).where(
     (0, import_drizzle_orm22.and)(
@@ -40034,12 +40246,13 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
       fileSha256: options.fileSha256 ? String(options.fileSha256).slice(0, 64) : null,
       status: "committing",
       shareToAllCompanies: shareToAll,
-      allowSkuFallback,
+      allowSkuFallback: allowSkuFallback || confirmSkuFallback,
       createdByUserId: ctx.actorUserId
     }).returning({ id: importBatches.id });
     batchId = createdBatch.id;
   }
   const seenExtIds = /* @__PURE__ */ new Set();
+  const seenSkus = /* @__PURE__ */ new Set();
   const validRows = [];
   const issues = [];
   let failed = 0;
@@ -40047,35 +40260,56 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
     const rowNum = rowOffset + i + 2;
     const res = validateProductImportRow(rawRows[i] || {}, rowNum, {
       numberFormat: options.numberFormat || "en-US",
-      shareToAllCompanies: shareToAll
+      shareToAllCompanies: shareToAll,
+      allowEmptyExternalIdForSkuMatch: true
     });
     if (!res.ok || !res.data) {
       failed++;
       issues.push(...res.issues);
       continue;
     }
-    if (seenExtIds.has(res.data.externalId)) {
+    if (res.data.externalId) {
+      if (seenExtIds.has(res.data.externalId)) {
+        failed++;
+        issues.push({
+          row: rowNum,
+          externalId: res.data.externalId,
+          field: "external_id",
+          code: "DUPLICATE_IN_FILE",
+          message: `external_id "${res.data.externalId}" duplikat di dalam batch.`
+        });
+        continue;
+      }
+      seenExtIds.add(res.data.externalId);
+    }
+    const lowerSku = res.data.sku.toLowerCase();
+    if (seenSkus.has(lowerSku)) {
       failed++;
       issues.push({
         row: rowNum,
         externalId: res.data.externalId,
-        field: "external_id",
-        code: "DUPLICATE_IN_FILE",
-        message: `external_id "${res.data.externalId}" duplikat di dalam batch.`
+        field: "sku",
+        code: "DUPLICATE_SKU_IN_FILE",
+        message: `SKU "${res.data.sku}" duplikat di dalam berkas.`
       });
       continue;
     }
-    seenExtIds.add(res.data.externalId);
+    seenSkus.add(lowerSku);
     validRows.push(res.data);
   }
-  const extIds = validRows.map((r) => r.externalId);
-  const skus = validRows.map((r) => r.sku);
+  const extIds = validRows.map((r) => r.externalId).filter(Boolean);
+  const lowerSkus = validRows.map((r) => r.sku.toLowerCase());
   const ownerExtIds = Array.from(
     new Set(validRows.map((r) => r.ownerPartnerExternalId).filter((v) => Boolean(v)))
   );
   const [existingByExtRows, existingBySkuRows, ownerPartnerRows] = await Promise.all([
     extIds.length > 0 ? tx.select({ id: products.id, externalId: products.externalId }).from(products).where((0, import_drizzle_orm22.and)((0, import_drizzle_orm22.inArray)(products.externalId, extIds), (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId))) : Promise.resolve([]),
-    allowSkuFallback && skus.length > 0 ? tx.select({ id: products.id, sku: products.sku }).from(products).where((0, import_drizzle_orm22.and)((0, import_drizzle_orm22.inArray)(products.sku, skus), (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId))) : Promise.resolve([]),
+    lowerSkus.length > 0 ? tx.select({ id: products.id, sku: products.sku, name: products.name, externalId: products.externalId }).from(products).where(
+      (0, import_drizzle_orm22.and)(
+        (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, lowerSkus),
+        (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId)
+      )
+    ) : Promise.resolve([]),
     ownerExtIds.length > 0 ? tx.select({ id: partners.id, externalId: partners.externalId }).from(partners).where(
       (0, import_drizzle_orm22.and)(
         (0, import_drizzle_orm22.inArray)(partners.externalId, ownerExtIds),
@@ -40091,6 +40325,8 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
   let inserted = 0;
   let updated = 0;
   let skipped = 0;
+  const touchedIds = [];
+  const touchedExternalIds = [];
   for (const row of validRows) {
     let ownerPartnerId = null;
     if (row.ownerPartnerExternalId) {
@@ -40108,9 +40344,58 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
       }
       ownerPartnerId = resolved;
     }
-    const matchExt = byExtId.get(row.externalId);
-    const matchSku = !matchExt && allowSkuFallback ? bySku.get(row.sku.toLowerCase()) : void 0;
-    const matchId = matchExt?.id ?? matchSku?.id;
+    const matchExt = row.externalId ? byExtId.get(row.externalId) : void 0;
+    const matchSku = bySku.get(row.sku.toLowerCase());
+    if (matchExt && matchSku && matchSku.id !== matchExt.id) {
+      failed++;
+      issues.push({
+        row: row.rowNumber,
+        externalId: row.externalId,
+        field: "sku",
+        code: "SKU_ALREADY_EXISTS",
+        message: `SKU "${row.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`
+      });
+      continue;
+    }
+    let matchId = matchExt?.id;
+    let isSkuFallbackMatch = false;
+    let matchedExistingExtId = null;
+    if (!matchId) {
+      if (!row.externalId) {
+        if (!matchSku) {
+          failed++;
+          issues.push({
+            row: row.rowNumber,
+            externalId: "",
+            field: "external_id",
+            code: "EXTERNAL_ID_REQUIRED",
+            message: "external_id wajib diisi untuk produk baru (hanya boleh kosong jika SKU cocok dengan produk yang sudah ada)."
+          });
+          continue;
+        }
+        if (!confirmSkuFallback) {
+          throw new Error("Pencocokan fallback SKU membutuhkan konfirmasi eksplisit (confirmSkuFallback: true).");
+        }
+        matchId = matchSku.id;
+        matchedExistingExtId = matchSku.externalId ?? null;
+        isSkuFallbackMatch = true;
+      } else if (matchSku) {
+        if (!allowSkuFallback) {
+          failed++;
+          issues.push({
+            row: row.rowNumber,
+            externalId: row.externalId,
+            field: "sku",
+            code: "SKU_ALREADY_EXISTS",
+            message: `SKU "${row.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`
+          });
+          continue;
+        }
+        matchId = matchSku.id;
+        matchedExistingExtId = matchSku.externalId ?? null;
+        isSkuFallbackMatch = true;
+      }
+    }
     if (matchId) {
       await tx.update(products).set({
         sku: row.sku,
@@ -40133,11 +40418,15 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
         barcode: row.barcode,
         tags: row.tags,
         internalNotes: row.internalNotes,
-        isShared: row.isShared
+        isShared: row.isShared,
+        ...isSkuFallbackMatch && !matchedExistingExtId && row.externalId ? { externalId: row.externalId } : {}
       }).where((0, import_drizzle_orm22.and)((0, import_drizzle_orm22.eq)(products.id, matchId), (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId)));
+      touchedIds.push(matchId);
+      const trackedExt = row.externalId || matchedExistingExtId;
+      if (trackedExt) touchedExternalIds.push(trackedExt);
       updated++;
     } else {
-      await tx.insert(products).values({
+      const [insertedRow] = await tx.insert(products).values({
         userId: ctx.workspaceUserId,
         companyId: ctx.activeCompanyId,
         isShared: row.isShared,
@@ -40163,7 +40452,9 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
         internalNotes: row.internalNotes,
         externalSource,
         externalId: row.externalId
-      });
+      }).returning({ id: products.id });
+      if (insertedRow?.id) touchedIds.push(insertedRow.id);
+      if (row.externalId) touchedExternalIds.push(row.externalId);
       inserted++;
     }
   }
@@ -40205,7 +40496,9 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
       skipped,
       failed,
       shareToAllCompanies: shareToAll,
-      allowSkuFallback
+      allowSkuFallback,
+      touchedIds,
+      touchedExternalIds
     })
   });
   return {
@@ -40271,55 +40564,139 @@ async function rollbackImportBatch(tx, ctx, entityType, batchCode) {
   if (!batch) {
     throw new Error(`Batch impor "${safeCode}" tidak ditemukan di perusahaan aktif.`);
   }
-  if (batch.status === "rolled_back") {
+  if (String(batch.status || "").toLowerCase() === "rolled_back") {
     return { batchCode: safeCode, deletedCount: 0 };
+  }
+  const auditEntityType = entityType === "partners" ? "partner" : "product";
+  const allNewerActiveBatches = await tx.select().from(importBatches).where(
+    (0, import_drizzle_orm22.and)(
+      (0, import_drizzle_orm22.eq)(importBatches.companyId, ctx.activeCompanyId),
+      (0, import_drizzle_orm22.eq)(importBatches.entityType, entityType),
+      (0, import_drizzle_orm22.ne)(importBatches.id, batch.id),
+      import_drizzle_orm22.sql`lower(${importBatches.status}) <> 'rolled_back'`
+    )
+  ).orderBy((0, import_drizzle_orm22.desc)(importBatches.createdAt), (0, import_drizzle_orm22.desc)(importBatches.id));
+  const batchCreatedMs = batch.createdAt ? new Date(batch.createdAt).getTime() : 0;
+  const strictlyNewerBatches = allNewerActiveBatches.filter((b) => {
+    const ms = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return ms > batchCreatedMs || ms === batchCreatedMs && b.id > batch.id;
+  });
+  const targetRows = entityType === "partners" ? await tx.select({ id: partners.id, externalId: partners.externalId }).from(partners).where(
+    (0, import_drizzle_orm22.and)(
+      (0, import_drizzle_orm22.eq)(partners.companyId, ctx.activeCompanyId),
+      (0, import_drizzle_orm22.eq)(partners.externalSource, batch.externalSource)
+    )
+  ) : await tx.select({ id: products.id, externalId: products.externalId }).from(products).where(
+    (0, import_drizzle_orm22.and)(
+      (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId),
+      (0, import_drizzle_orm22.eq)(products.externalSource, batch.externalSource)
+    )
+  );
+  const createdIds = targetRows.map((r) => r.id);
+  const createdExtIds = targetRows.map((r) => r.externalId).filter((v) => Boolean(v));
+  if (strictlyNewerBatches.length > 0) {
+    const lookupBatchIds = [batch.id, ...strictlyNewerBatches.map((b) => b.id)];
+    const commitAuditRows = await tx.select({ entityId: auditLogs.entityId, afterJson: auditLogs.afterJson }).from(auditLogs).where(
+      (0, import_drizzle_orm22.and)(
+        (0, import_drizzle_orm22.eq)(auditLogs.companyId, ctx.activeCompanyId),
+        (0, import_drizzle_orm22.eq)(auditLogs.action, "import_data_commit"),
+        (0, import_drizzle_orm22.eq)(auditLogs.entityType, auditEntityType),
+        (0, import_drizzle_orm22.inArray)(auditLogs.entityId, lookupBatchIds)
+      )
+    );
+    const touchedByBatch = /* @__PURE__ */ new Map();
+    for (const row of commitAuditRows) {
+      if (!row.entityId) continue;
+      let entry = touchedByBatch.get(row.entityId);
+      if (!entry) {
+        entry = { hasLogs: true, allTracked: true, ids: /* @__PURE__ */ new Set(), extIds: /* @__PURE__ */ new Set() };
+        touchedByBatch.set(row.entityId, entry);
+      }
+      try {
+        const parsed = row.afterJson ? JSON.parse(row.afterJson) : {};
+        if (Array.isArray(parsed?.touchedIds)) {
+          for (const id of parsed.touchedIds) {
+            if (typeof id === "number") entry.ids.add(id);
+          }
+        } else {
+          entry.allTracked = false;
+        }
+        if (Array.isArray(parsed?.touchedExternalIds)) {
+          for (const ext of parsed.touchedExternalIds) {
+            if (typeof ext === "string" && ext) entry.extIds.add(ext);
+          }
+        }
+      } catch {
+        entry.allTracked = false;
+      }
+    }
+    const targetMeta = touchedByBatch.get(batch.id);
+    const targetIdUnion = Array.from(
+      /* @__PURE__ */ new Set([...createdIds, ...targetMeta ? Array.from(targetMeta.ids) : []])
+    );
+    const targetExtUnion = Array.from(
+      /* @__PURE__ */ new Set([...createdExtIds, ...targetMeta ? Array.from(targetMeta.extIds) : []])
+    );
+    const candidates = strictlyNewerBatches.map((b) => {
+      const meta = touchedByBatch.get(b.id);
+      return {
+        id: b.id,
+        batchCode: b.batchCode,
+        entityType: b.entityType,
+        companyId: b.companyId,
+        status: b.status,
+        updatedCount: b.updatedCount,
+        insertedCount: b.insertedCount,
+        touchedIds: meta && meta.hasLogs && meta.allTracked ? Array.from(meta.ids) : null,
+        touchedExternalIds: meta ? Array.from(meta.extIds) : null
+      };
+    });
+    const blocker = findBlockingNewerBatch(
+      {
+        id: batch.id,
+        entityType: batch.entityType,
+        companyId: batch.companyId,
+        targetIds: targetIdUnion,
+        targetExternalIds: targetExtUnion
+      },
+      candidates
+    );
+    if (blocker) {
+      throw new Error(blocker.message);
+    }
   }
   let deletedCount = 0;
   if (entityType === "partners") {
-    const targetRows = await tx.select({ id: partners.id }).from(partners).where(
-      (0, import_drizzle_orm22.and)(
-        (0, import_drizzle_orm22.eq)(partners.companyId, ctx.activeCompanyId),
-        (0, import_drizzle_orm22.eq)(partners.externalSource, batch.externalSource)
-      )
-    );
-    const targetIds = targetRows.map((r) => r.id);
-    const refCount = await countPartnerReferences(tx, targetIds);
+    const refCount = await countPartnerReferences(tx, createdIds);
     if (refCount > 0) {
       throw new Error(
         `Rollback ditolak: ${refCount} transaksi/dokumen masih mereferensikan Partner dari batch ${safeCode}.`
       );
     }
-    if (targetIds.length > 0) {
+    if (createdIds.length > 0) {
       await tx.delete(partners).where(
         (0, import_drizzle_orm22.and)(
           (0, import_drizzle_orm22.eq)(partners.companyId, ctx.activeCompanyId),
           (0, import_drizzle_orm22.eq)(partners.externalSource, batch.externalSource)
         )
       );
-      deletedCount = targetIds.length;
+      deletedCount = createdIds.length;
     }
   } else {
-    const targetRows = await tx.select({ id: products.id }).from(products).where(
-      (0, import_drizzle_orm22.and)(
-        (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId),
-        (0, import_drizzle_orm22.eq)(products.externalSource, batch.externalSource)
-      )
-    );
-    const targetIds = targetRows.map((r) => r.id);
-    const refCount = await countProductReferences(tx, targetIds);
+    const refCount = await countProductReferences(tx, createdIds);
     if (refCount > 0) {
       throw new Error(
         `Rollback ditolak: ${refCount} dokumen/BoM/lot masih mereferensikan Produk dari batch ${safeCode}.`
       );
     }
-    if (targetIds.length > 0) {
+    if (createdIds.length > 0) {
       await tx.delete(products).where(
         (0, import_drizzle_orm22.and)(
           (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId),
           (0, import_drizzle_orm22.eq)(products.externalSource, batch.externalSource)
         )
       );
-      deletedCount = targetIds.length;
+      deletedCount = createdIds.length;
     }
   }
   await tx.update(importBatches).set({
@@ -40421,7 +40798,8 @@ async function parseXlsxBufferServer(buffer) {
 
 // src/server/import/routes.ts
 function parseEntityParam(raw) {
-  if (raw === "partners" || raw === "products") return raw;
+  if (raw === "partners" || raw === "partner") return "partners";
+  if (raw === "products" || raw === "product") return "products";
   return null;
 }
 function getActorContext(req) {
@@ -40633,7 +41011,7 @@ function createApiApp() {
   app.set("trust proxy", 1);
   const defaultJsonParser = import_express6.default.json({ limit: "2mb" });
   app.use((req, res, next) => {
-    if (/^\/api\/import\/(partners|products)\/parse-file\/?$/.test(req.path)) {
+    if (/^\/api\/import\/(partners?|products?)\/parse-file\/?$/.test(req.path)) {
       return next();
     }
     return defaultJsonParser(req, res, next);
