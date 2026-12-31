@@ -39704,6 +39704,71 @@ function findBlockingNewerBatch(target, newerCandidatesNewestFirst) {
   }
   return null;
 }
+function getProductSkuLookupScope(shareToAllCompanies) {
+  return shareToAllCompanies ? "all_companies" : "active_company_or_shared";
+}
+function isSharedProductRecord(candidate) {
+  return Boolean(candidate.isShared) || candidate.companyId === null;
+}
+function evaluateProductSkuConflict(params) {
+  const otherMatches = params.candidates.filter(
+    (c) => !params.matchExtId || c.id !== params.matchExtId
+  );
+  if (otherMatches.length === 0) {
+    return { kind: "none" };
+  }
+  const sharedMatch = otherMatches.find((c) => isSharedProductRecord(c));
+  if (sharedMatch) {
+    return {
+      kind: "error",
+      candidate: sharedMatch,
+      code: "SKU_ALREADY_EXISTS",
+      message: `SKU "${params.sku}" sudah dipakai produk bersama (#${sharedMatch.id}: ${sharedMatch.name}, milik semua perusahaan). Produk bersama tidak dapat ditimpa atau diduplikasi oleh impor.`
+    };
+  }
+  if (params.shareToAllCompanies) {
+    const otherCompanyMatch = otherMatches.find((c) => c.companyId !== params.activeCompanyId);
+    const conflict = otherCompanyMatch || otherMatches[0];
+    if (otherCompanyMatch) {
+      return {
+        kind: "error",
+        candidate: conflict,
+        code: "SKU_ALREADY_EXISTS",
+        message: `SKU "${params.sku}" sudah dipakai produk lain (#${conflict.id}: ${conflict.name}) di perusahaan lain (company_id #${conflict.companyId}). Saat opsi "Share across all companies" aktif, SKU harus unik di semua perusahaan.`
+      };
+    }
+    return {
+      kind: "error",
+      candidate: conflict,
+      code: "SKU_ALREADY_EXISTS",
+      message: `SKU "${params.sku}" sudah dipakai produk lain (#${conflict.id}: ${conflict.name}) di perusahaan ini. Saat opsi "Share across all companies" aktif, SKU tidak boleh bertabrakan dengan produk yang sudah ada.`
+    };
+  }
+  const activeCompanyMatch = otherMatches.find((c) => c.companyId === params.activeCompanyId);
+  if (!activeCompanyMatch) {
+    return { kind: "none" };
+  }
+  if (params.matchExtId) {
+    return {
+      kind: "error",
+      candidate: activeCompanyMatch,
+      code: "SKU_ALREADY_EXISTS",
+      message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`
+    };
+  }
+  if (!params.externalId) {
+    return { kind: "allow_fallback", candidate: activeCompanyMatch };
+  }
+  if (params.allowSkuFallback) {
+    return { kind: "allow_fallback", candidate: activeCompanyMatch };
+  }
+  return {
+    kind: "error",
+    candidate: activeCompanyMatch,
+    code: "SKU_ALREADY_EXISTS",
+    message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`
+  };
+}
 function buildCsvTemplateString(entity) {
   if (entity === "partners") {
     const header2 = PARTNER_TEMPLATE_HEADERS.join(",");
@@ -40170,6 +40235,7 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
       warnings: res.warnings || []
     });
   }
+  const skuLookupScope = getProductSkuLookupScope(shareToAll);
   const [existingByExtRows, existingBySkuRows, ownerPartnerRows] = await Promise.all([
     extIdsToLookup.length > 0 ? tx.select({ id: products.id, externalId: products.externalId, sku: products.sku, name: products.name }).from(products).where(
       (0, import_drizzle_orm22.and)(
@@ -40177,10 +40243,17 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
         (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId)
       )
     ) : Promise.resolve([]),
-    lowerSkusToLookup.length > 0 ? tx.select({ id: products.id, sku: products.sku, name: products.name, externalId: products.externalId }).from(products).where(
-      (0, import_drizzle_orm22.and)(
+    lowerSkusToLookup.length > 0 ? tx.select({
+      id: products.id,
+      sku: products.sku,
+      name: products.name,
+      externalId: products.externalId,
+      companyId: products.companyId,
+      isShared: products.isShared
+    }).from(products).where(
+      skuLookupScope === "all_companies" ? (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, lowerSkusToLookup) : (0, import_drizzle_orm22.and)(
         (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, lowerSkusToLookup),
-        (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId)
+        (0, import_drizzle_orm22.or)((0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId), (0, import_drizzle_orm22.eq)(products.isShared, true))
       )
     ) : Promise.resolve([]),
     ownerPartnerExtIds.size > 0 ? tx.select({ id: partners.id, externalId: partners.externalId }).from(partners).where(
@@ -40191,7 +40264,13 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
     ) : Promise.resolve([])
   ]);
   const byExtId = new Map(existingByExtRows.filter((r) => r.externalId).map((r) => [r.externalId, r]));
-  const bySku = new Map(existingBySkuRows.map((r) => [r.sku.toLowerCase(), r]));
+  const bySku = /* @__PURE__ */ new Map();
+  for (const r of existingBySkuRows) {
+    const key = r.sku.toLowerCase();
+    const list = bySku.get(key);
+    if (list) list.push(r);
+    else bySku.set(key, [r]);
+  }
   const partnerByExtId = new Map(
     ownerPartnerRows.filter((r) => r.externalId).map((r) => [r.externalId, r.id])
   );
@@ -40239,28 +40318,37 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
       continue;
     }
     const matchExt = p.data.externalId ? byExtId.get(p.data.externalId) : void 0;
-    const matchSku = bySku.get(p.data.sku.toLowerCase());
+    const skuCandidates = bySku.get(p.data.sku.toLowerCase()) || [];
+    const skuEval = evaluateProductSkuConflict({
+      sku: p.data.sku,
+      externalId: p.data.externalId,
+      activeCompanyId: ctx.activeCompanyId,
+      shareToAllCompanies: shareToAll,
+      allowSkuFallback,
+      matchExtId: matchExt?.id ?? null,
+      candidates: skuCandidates
+    });
+    if (skuEval.kind === "error") {
+      const skuErr = {
+        row: p.rowNumber,
+        externalId: p.data.externalId,
+        field: "sku",
+        code: skuEval.code,
+        message: skuEval.message
+      };
+      failed++;
+      allIssues.push(skuErr);
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: p.data.externalId || "-",
+        label: `${p.data.sku} \u2014 ${p.data.name}`,
+        action: "error",
+        matchedBy: null,
+        issues: [skuErr]
+      });
+      continue;
+    }
     if (matchExt) {
-      if (matchSku && matchSku.id !== matchExt.id) {
-        const skuErr = {
-          row: p.rowNumber,
-          externalId: p.data.externalId,
-          field: "sku",
-          code: "SKU_ALREADY_EXISTS",
-          message: `SKU "${p.data.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`
-        };
-        failed++;
-        allIssues.push(skuErr);
-        previewRows.push({
-          rowNumber: p.rowNumber,
-          externalId: p.data.externalId,
-          label: `${p.data.sku} \u2014 ${p.data.name}`,
-          action: "error",
-          matchedBy: null,
-          issues: [skuErr]
-        });
-        continue;
-      }
       if (p.data.roundedCost) {
         roundedCostCount++;
         if (p.data.roundedCost.largeRounding) largeRoundingCount++;
@@ -40278,26 +40366,26 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
       });
       continue;
     }
-    if (!p.data.externalId) {
-      if (matchSku) {
-        if (p.data.roundedCost) {
-          roundedCostCount++;
-          if (p.data.roundedCost.largeRounding) largeRoundingCount++;
-        }
-        willUpdate++;
-        skuFallbackCount++;
-        previewRows.push({
-          rowNumber: p.rowNumber,
-          externalId: "-",
-          label: `${p.data.sku} \u2014 ${p.data.name}`,
-          action: "update",
-          matchedBy: "sku_fallback",
-          note: `Cocok via SKU: produk #${matchSku.id} (${matchSku.name}) \u2014 butuh konfirmasi.`,
-          warnings: p.warnings,
-          issues: []
-        });
-        continue;
+    if (skuEval.kind === "allow_fallback") {
+      if (p.data.roundedCost) {
+        roundedCostCount++;
+        if (p.data.roundedCost.largeRounding) largeRoundingCount++;
       }
+      willUpdate++;
+      skuFallbackCount++;
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: p.data.externalId || "-",
+        label: `${p.data.sku} \u2014 ${p.data.name}`,
+        action: "update",
+        matchedBy: "sku_fallback",
+        note: `Cocok via SKU: produk #${skuEval.candidate.id} (${skuEval.candidate.name}) \u2014 butuh konfirmasi.`,
+        warnings: p.warnings,
+        issues: []
+      });
+      continue;
+    }
+    if (!p.data.externalId) {
       const extErr = {
         row: p.rowNumber,
         externalId: "",
@@ -40314,45 +40402,6 @@ async function previewProductsImport(tx, ctx, rawRows, options) {
         action: "error",
         matchedBy: null,
         issues: [extErr]
-      });
-      continue;
-    }
-    if (matchSku) {
-      if (allowSkuFallback) {
-        if (p.data.roundedCost) {
-          roundedCostCount++;
-          if (p.data.roundedCost.largeRounding) largeRoundingCount++;
-        }
-        willUpdate++;
-        skuFallbackCount++;
-        previewRows.push({
-          rowNumber: p.rowNumber,
-          externalId: p.data.externalId,
-          label: `${p.data.sku} \u2014 ${p.data.name}`,
-          action: "update",
-          matchedBy: "sku_fallback",
-          note: `Cocok via SKU: produk #${matchSku.id} (${matchSku.name}) \u2014 butuh konfirmasi.`,
-          warnings: p.warnings,
-          issues: []
-        });
-        continue;
-      }
-      const skuErr = {
-        row: p.rowNumber,
-        externalId: p.data.externalId,
-        field: "sku",
-        code: "SKU_ALREADY_EXISTS",
-        message: `SKU "${p.data.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`
-      };
-      failed++;
-      allIssues.push(skuErr);
-      previewRows.push({
-        rowNumber: p.rowNumber,
-        externalId: p.data.externalId,
-        label: `${p.data.sku} \u2014 ${p.data.name}`,
-        action: "error",
-        matchedBy: null,
-        issues: [skuErr]
       });
       continue;
     }
@@ -40480,12 +40529,20 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
   const ownerExtIds = Array.from(
     new Set(validRows.map((r) => r.ownerPartnerExternalId).filter((v) => Boolean(v)))
   );
+  const skuLookupScope = getProductSkuLookupScope(shareToAll);
   const [existingByExtRows, existingBySkuRows, ownerPartnerRows] = await Promise.all([
     extIds.length > 0 ? tx.select({ id: products.id, externalId: products.externalId }).from(products).where((0, import_drizzle_orm22.and)((0, import_drizzle_orm22.inArray)(products.externalId, extIds), (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId))) : Promise.resolve([]),
-    lowerSkus.length > 0 ? tx.select({ id: products.id, sku: products.sku, name: products.name, externalId: products.externalId }).from(products).where(
-      (0, import_drizzle_orm22.and)(
+    lowerSkus.length > 0 ? tx.select({
+      id: products.id,
+      sku: products.sku,
+      name: products.name,
+      externalId: products.externalId,
+      companyId: products.companyId,
+      isShared: products.isShared
+    }).from(products).where(
+      skuLookupScope === "all_companies" ? (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, lowerSkus) : (0, import_drizzle_orm22.and)(
         (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, lowerSkus),
-        (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId)
+        (0, import_drizzle_orm22.or)((0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId), (0, import_drizzle_orm22.eq)(products.isShared, true))
       )
     ) : Promise.resolve([]),
     ownerExtIds.length > 0 ? tx.select({ id: partners.id, externalId: partners.externalId }).from(partners).where(
@@ -40496,7 +40553,13 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
     ) : Promise.resolve([])
   ]);
   const byExtId = new Map(existingByExtRows.filter((r) => r.externalId).map((r) => [r.externalId, r]));
-  const bySku = new Map(existingBySkuRows.map((r) => [r.sku.toLowerCase(), r]));
+  const bySku = /* @__PURE__ */ new Map();
+  for (const r of existingBySkuRows) {
+    const key = r.sku.toLowerCase();
+    const list = bySku.get(key);
+    if (list) list.push(r);
+    else bySku.set(key, [r]);
+  }
   const partnerByExtId = new Map(
     ownerPartnerRows.filter((r) => r.externalId).map((r) => [r.externalId, r.id])
   );
@@ -40523,15 +40586,24 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
       ownerPartnerId = resolved;
     }
     const matchExt = row.externalId ? byExtId.get(row.externalId) : void 0;
-    const matchSku = bySku.get(row.sku.toLowerCase());
-    if (matchExt && matchSku && matchSku.id !== matchExt.id) {
+    const skuCandidates = bySku.get(row.sku.toLowerCase()) || [];
+    const skuEval = evaluateProductSkuConflict({
+      sku: row.sku,
+      externalId: row.externalId,
+      activeCompanyId: ctx.activeCompanyId,
+      shareToAllCompanies: shareToAll,
+      allowSkuFallback,
+      matchExtId: matchExt?.id ?? null,
+      candidates: skuCandidates
+    });
+    if (skuEval.kind === "error") {
       failed++;
       issues.push({
         row: row.rowNumber,
         externalId: row.externalId,
         field: "sku",
-        code: "SKU_ALREADY_EXISTS",
-        message: `SKU "${row.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`
+        code: skuEval.code,
+        message: skuEval.message
       });
       continue;
     }
@@ -40539,39 +40611,23 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
     let isSkuFallbackMatch = false;
     let matchedExistingExtId = null;
     if (!matchId) {
-      if (!row.externalId) {
-        if (!matchSku) {
-          failed++;
-          issues.push({
-            row: row.rowNumber,
-            externalId: "",
-            field: "external_id",
-            code: "EXTERNAL_ID_REQUIRED",
-            message: "external_id wajib diisi untuk produk baru (hanya boleh kosong jika SKU cocok dengan produk yang sudah ada)."
-          });
-          continue;
-        }
+      if (skuEval.kind === "allow_fallback") {
         if (!confirmSkuFallback) {
           throw new Error("Pencocokan fallback SKU membutuhkan konfirmasi eksplisit (confirmSkuFallback: true).");
         }
-        matchId = matchSku.id;
-        matchedExistingExtId = matchSku.externalId ?? null;
+        matchId = skuEval.candidate.id;
+        matchedExistingExtId = skuEval.candidate.externalId ?? null;
         isSkuFallbackMatch = true;
-      } else if (matchSku) {
-        if (!allowSkuFallback) {
-          failed++;
-          issues.push({
-            row: row.rowNumber,
-            externalId: row.externalId,
-            field: "sku",
-            code: "SKU_ALREADY_EXISTS",
-            message: `SKU "${row.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`
-          });
-          continue;
-        }
-        matchId = matchSku.id;
-        matchedExistingExtId = matchSku.externalId ?? null;
-        isSkuFallbackMatch = true;
+      } else if (!row.externalId) {
+        failed++;
+        issues.push({
+          row: row.rowNumber,
+          externalId: "",
+          field: "external_id",
+          code: "EXTERNAL_ID_REQUIRED",
+          message: "external_id wajib diisi untuk produk baru (hanya boleh kosong jika SKU cocok dengan produk yang sudah ada)."
+        });
+        continue;
       }
     }
     if (matchId) {
