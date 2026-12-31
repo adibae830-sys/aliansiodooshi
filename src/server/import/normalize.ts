@@ -1157,6 +1157,122 @@ export function findBlockingNewerBatch(
   return null;
 }
 
+export type ProductSkuLookupScope = 'all_companies' | 'active_company_or_shared';
+
+export interface ProductSkuCandidate {
+  id: number;
+  sku: string;
+  name: string;
+  externalId?: string | null;
+  companyId: number | null;
+  isShared: boolean;
+}
+
+export type ProductSkuConflictEvaluation =
+  | { kind: 'none' }
+  | { kind: 'allow_fallback'; candidate: ProductSkuCandidate }
+  | { kind: 'error'; candidate: ProductSkuCandidate; code: 'SKU_ALREADY_EXISTS'; message: string };
+
+/**
+ * Pure helper: determines which database rows must be checked for SKU collisions.
+ * - When `shareToAllCompanies` is true, check across ALL companies (and shared/null).
+ * - Otherwise, check active company OR shared products (`is_shared = true`).
+ */
+export function getProductSkuLookupScope(shareToAllCompanies: boolean): ProductSkuLookupScope {
+  return shareToAllCompanies ? 'all_companies' : 'active_company_or_shared';
+}
+
+export function isSharedProductRecord(
+  candidate: Pick<ProductSkuCandidate, 'companyId' | 'isShared'>
+): boolean {
+  return Boolean(candidate.isShared) || candidate.companyId === null;
+}
+
+/**
+ * Pure helper: evaluates SKU collision rules for a single product import row.
+ * - `matchExtId` is the matched row id from the active-company external_id lookup (unchanged scope).
+ * - Shared products (isShared=true or companyId=null) ALWAYS return SKU_ALREADY_EXISTS error
+ *   mentioning "produk bersama" and the product id, even if allowSkuFallback is true or external_id is empty.
+ * - When shareToAllCompanies=true, ANY SKU collision with another product (any company or shared)
+ *   returns SKU_ALREADY_EXISTS with a clear message.
+ */
+export function evaluateProductSkuConflict(params: {
+  sku: string;
+  externalId: string;
+  activeCompanyId: number;
+  shareToAllCompanies: boolean;
+  allowSkuFallback: boolean;
+  matchExtId?: number | null;
+  candidates: ProductSkuCandidate[];
+}): ProductSkuConflictEvaluation {
+  const otherMatches = params.candidates.filter(
+    (c) => !params.matchExtId || c.id !== params.matchExtId
+  );
+  if (otherMatches.length === 0) {
+    return { kind: 'none' };
+  }
+
+  // Prefer reporting shared product collision first, then other-company collision, then same-company.
+  const sharedMatch = otherMatches.find((c) => isSharedProductRecord(c));
+  if (sharedMatch) {
+    return {
+      kind: 'error',
+      candidate: sharedMatch,
+      code: 'SKU_ALREADY_EXISTS',
+      message: `SKU "${params.sku}" sudah dipakai produk bersama (#${sharedMatch.id}: ${sharedMatch.name}, milik semua perusahaan). Produk bersama tidak dapat ditimpa atau diduplikasi oleh impor.`,
+    };
+  }
+
+  if (params.shareToAllCompanies) {
+    const otherCompanyMatch = otherMatches.find((c) => c.companyId !== params.activeCompanyId);
+    const conflict = otherCompanyMatch || otherMatches[0];
+    if (otherCompanyMatch) {
+      return {
+        kind: 'error',
+        candidate: conflict,
+        code: 'SKU_ALREADY_EXISTS',
+        message: `SKU "${params.sku}" sudah dipakai produk lain (#${conflict.id}: ${conflict.name}) di perusahaan lain (company_id #${conflict.companyId}). Saat opsi "Share across all companies" aktif, SKU harus unik di semua perusahaan.`,
+      };
+    }
+    return {
+      kind: 'error',
+      candidate: conflict,
+      code: 'SKU_ALREADY_EXISTS',
+      message: `SKU "${params.sku}" sudah dipakai produk lain (#${conflict.id}: ${conflict.name}) di perusahaan ini. Saat opsi "Share across all companies" aktif, SKU tidak boleh bertabrakan dengan produk yang sudah ada.`,
+    };
+  }
+
+  // Single-company import (shareToAllCompanies = false)
+  const activeCompanyMatch = otherMatches.find((c) => c.companyId === params.activeCompanyId);
+  if (!activeCompanyMatch) {
+    return { kind: 'none' };
+  }
+
+  if (params.matchExtId) {
+    return {
+      kind: 'error',
+      candidate: activeCompanyMatch,
+      code: 'SKU_ALREADY_EXISTS',
+      message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`,
+    };
+  }
+
+  if (!params.externalId) {
+    return { kind: 'allow_fallback', candidate: activeCompanyMatch };
+  }
+
+  if (params.allowSkuFallback) {
+    return { kind: 'allow_fallback', candidate: activeCompanyMatch };
+  }
+
+  return {
+    kind: 'error',
+    candidate: activeCompanyMatch,
+    code: 'SKU_ALREADY_EXISTS',
+    message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`,
+  };
+}
+
 export function buildCsvTemplateString(entity: ImportEntityType): string {
   if (entity === 'partners') {
     const header = PARTNER_TEMPLATE_HEADERS.join(',');

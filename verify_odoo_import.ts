@@ -15,8 +15,11 @@ import {
   buildCsvTemplateString,
   checkTextFormulaInjection,
   cleanFloatNoise,
+  evaluateProductSkuConflict,
   findBlockingNewerBatch,
   findIgnoredImportHeaders,
+  getProductSkuLookupScope,
+  isSharedProductRecord,
   normalizeImportProductCategory,
   normalizeImportUom,
   parseCsvText,
@@ -628,6 +631,185 @@ async function main() {
   assert.deepEqual(ignoredCols, ['Custom Odoo Field', 'Unused Extra Column']);
   console.log('PASS: Step 2B real Odoo export compatibility (aliases, path-last category, Tracking/Serial, optional shelf_life_days, .0 ints, float noise & cost rounding, __export__ ID, ignored columns warning)');
 
+  // 9c. Step 2C — Product SKU lookup scope & shared/cross-company collision guards
+  assert.equal(getProductSkuLookupScope(false), 'active_company_or_shared');
+  assert.equal(getProductSkuLookupScope(true), 'all_companies');
+  assert.equal(isSharedProductRecord({ companyId: null, isShared: true }), true);
+  assert.equal(isSharedProductRecord({ companyId: null, isShared: false }), true);
+  assert.equal(isSharedProductRecord({ companyId: 10, isShared: true }), true);
+  assert.equal(isSharedProductRecord({ companyId: 10, isShared: false }), false);
+
+  const sharedProd = {
+    id: 34,
+    sku: 'FG-KL-1001',
+    name: 'Produk Bersama Uji',
+    externalId: 'odoo_shared_34',
+    companyId: null,
+    isShared: true,
+  };
+  const activeCoProd = {
+    id: 50,
+    sku: 'FG-KL-1001',
+    name: 'Produk PT Aktif',
+    externalId: 'odoo_active_50',
+    companyId: 10,
+    isShared: false,
+  };
+  const otherCoProd = {
+    id: 88,
+    sku: 'FG-KL-1001',
+    name: 'Produk PT Lain',
+    externalId: 'odoo_other_88',
+    companyId: 20,
+    isShared: false,
+  };
+
+  // Shared product ALWAYS errors, even with allowSkuFallback=true or empty externalId
+  const sharedDefaultErr = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'new_ext_1',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: false,
+    candidates: [sharedProd],
+  });
+  assert.equal(sharedDefaultErr.kind, 'error');
+  assert.equal(sharedDefaultErr.code, 'SKU_ALREADY_EXISTS');
+  assert.ok(sharedDefaultErr.message.includes('produk bersama'));
+  assert.ok(sharedDefaultErr.message.includes('#34'));
+
+  const sharedFallbackBlocked = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'new_ext_1',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: true,
+    candidates: [sharedProd],
+  });
+  assert.equal(sharedFallbackBlocked.kind, 'error');
+  assert.equal(sharedFallbackBlocked.code, 'SKU_ALREADY_EXISTS');
+  assert.ok(sharedFallbackBlocked.message.includes('#34'));
+
+  const sharedEmptyExtBlocked = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: '',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: true,
+    candidates: [sharedProd],
+  });
+  assert.equal(sharedEmptyExtBlocked.kind, 'error');
+  assert.ok(sharedEmptyExtBlocked.message.includes('produk bersama'));
+
+  // Shared product error takes priority even if active-company product also matches
+  const sharedPriority = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'new_ext_1',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: true,
+    candidates: [activeCoProd, sharedProd],
+  });
+  assert.equal(sharedPriority.kind, 'error');
+  assert.equal(sharedPriority.candidate.id, 34);
+
+  // matchExt pointing to activeCoProd still fails if sharedProd also holds the SKU
+  const extMatchVsShared = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'odoo_active_50',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: false,
+    matchExtId: 50,
+    candidates: [activeCoProd, sharedProd],
+  });
+  assert.equal(extMatchVsShared.kind, 'error');
+  assert.equal(extMatchVsShared.candidate.id, 34);
+
+  // shareToAllCompanies=true rejects collision against another company and against active company
+  const shareAllOtherCoErr = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'new_ext_shared',
+    activeCompanyId: 10,
+    shareToAllCompanies: true,
+    allowSkuFallback: true,
+    candidates: [otherCoProd],
+  });
+  assert.equal(shareAllOtherCoErr.kind, 'error');
+  assert.equal(shareAllOtherCoErr.code, 'SKU_ALREADY_EXISTS');
+  assert.ok(shareAllOtherCoErr.message.includes('#88'));
+  assert.ok(shareAllOtherCoErr.message.includes('company_id #20'));
+
+  const shareAllActiveCoErr = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'new_ext_shared',
+    activeCompanyId: 10,
+    shareToAllCompanies: true,
+    allowSkuFallback: true,
+    candidates: [activeCoProd],
+  });
+  assert.equal(shareAllActiveCoErr.kind, 'error');
+  assert.equal(shareAllActiveCoErr.code, 'SKU_ALREADY_EXISTS');
+  assert.ok(shareAllActiveCoErr.message.includes('#50'));
+
+  // Single-company import allows fallback only for non-shared active-company rows
+  const singleCoFallback = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'new_ext_1',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: true,
+    candidates: [activeCoProd],
+  });
+  assert.equal(singleCoFallback.kind, 'allow_fallback');
+  assert.equal(singleCoFallback.candidate.id, 50);
+
+  const singleCoEmptyExtFallback = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: '',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: false,
+    candidates: [activeCoProd],
+  });
+  assert.equal(singleCoEmptyExtFallback.kind, 'allow_fallback');
+  assert.equal(singleCoEmptyExtFallback.candidate.id, 50);
+
+  const singleCoNoFallbackErr = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'new_ext_1',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: false,
+    candidates: [activeCoProd],
+  });
+  assert.equal(singleCoNoFallbackErr.kind, 'error');
+  assert.equal(singleCoNoFallbackErr.code, 'SKU_ALREADY_EXISTS');
+
+  // Matching same record by external_id stays allowed (no conflict)
+  const sameExtMatch = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'odoo_active_50',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: false,
+    matchExtId: 50,
+    candidates: [activeCoProd],
+  });
+  assert.equal(sameExtMatch.kind, 'none');
+
+  // Non-shared product from another company ignored in single-company scope
+  const otherCoIgnoredInSingle = evaluateProductSkuConflict({
+    sku: 'FG-KL-1001',
+    externalId: 'new_ext_1',
+    activeCompanyId: 10,
+    shareToAllCompanies: false,
+    allowSkuFallback: false,
+    candidates: [otherCoProd],
+  });
+  assert.equal(otherCoIgnoredInSingle.kind, 'none');
+  console.log('PASS: Step 2C SKU lookup scope & shared/cross-company collision guards');
+
   // 10. CSV templates & parser round-trip
   const partnerTpl = buildCsvTemplateString('partners');
   const parsedTpl = parseCsvText(partnerTpl);
@@ -691,12 +873,19 @@ async function main() {
   assert.ok(!coa.includes('rows.slice(0, 200)'));
   assert.ok(coa.includes('MAX_COA_IMPORT_BATCH = 500'));
 
+  const importNormalize = fs.readFileSync(path.resolve('src/server/import/normalize.ts'), 'utf8');
   const importService = fs.readFileSync(path.resolve('src/server/import/service.ts'), 'utf8');
   assert.ok(importService.includes('DUPLICATE_SKU_IN_FILE'));
-  assert.ok(importService.includes('SKU_ALREADY_EXISTS'));
+  assert.ok(importNormalize.includes('SKU_ALREADY_EXISTS'));
+  assert.ok(importService.includes('getProductSkuLookupScope'));
+  assert.ok(importService.includes('evaluateProductSkuConflict'));
+  assert.ok(importService.includes('or(eq(products.companyId, ctx.activeCompanyId), eq(products.isShared, true))'));
   assert.ok(importService.includes('touchedIds'));
   assert.ok(importService.includes('findBlockingNewerBatch'));
   assert.ok(!/eq\(products\.name\b|inArray\(products\.name\b/.test(importService));
+  // Ensure external_id lookups stay scoped strictly to activeCompanyId (Requirement #4)
+  const extLookupMatches = importService.match(/inArray\(products\.externalId,\s*\w+\),\s*eq\(products\.companyId,\s*ctx\.activeCompanyId\)/g) || [];
+  assert.equal(extLookupMatches.length, 2, 'Both preview and commit external_id lookups must remain scoped to activeCompanyId');
 
   const importRoutes = fs.readFileSync(path.resolve('src/server/import/routes.ts'), 'utf8');
   assert.ok(importRoutes.includes("raw === 'products' || raw === 'product'"));
@@ -708,8 +897,10 @@ async function main() {
   assert.ok(invView.includes('entity="products"'));
   assert.ok(invView.includes("t('inventory.toolbar.import')"));
 
-  console.log('PASS: Static checks (migration 032, no partners/products RLS, bootstrap, import_data perm, COA 500-row limit, SKU collision & rollback guards, exceljs server-only, Product Master button wired)');
+  console.log('PASS: Static checks (migration 032, no partners/products RLS, bootstrap, import_data perm, COA 500-row limit, SKU collision & shared/all-company guards, rollback guards, exceljs server-only, Product Master button wired)');
   console.log('[DB-SKIP]: previewProductsImport duplicate SKU vs live DB & empty external_id SKU fallback lookup require PostgreSQL.');
+  console.log('[DB-SKIP]: previewProductsImport & commitProductsImportBatch rejecting SKU collision against shared product (company_id NULL, is_shared=true) even with allowSkuFallback=true require PostgreSQL.');
+  console.log('[DB-SKIP]: previewProductsImport & commitProductsImportBatch with shareToAllCompanies=true rejecting SKU collision across all companies require PostgreSQL.');
   console.log('[DB-SKIP]: commitProductsImportBatch idempotent re-import & cross-company isolation require PostgreSQL.');
   console.log('[DB-SKIP]: rollbackImportBatch rejecting older batch when newer active batch touched overlapping rows requires PostgreSQL + audit_logs.');
   console.log('[DB-SKIP]: FK-guarded rollback when product is referenced by BoM/stock_lots/SO/PO requires PostgreSQL.');
