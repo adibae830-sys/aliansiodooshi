@@ -4649,6 +4649,15 @@ export default function App() {
                 }
               }}
               onJumpToApp={selectApp}
+              canImportData={
+                workspace.activeCompany?.role === 'admin' ||
+                workspace.user?.role === 'admin' ||
+                Boolean(workspace.activeCompany?.allowedActions?.settings?.includes('import_data'))
+              }
+              onImportComplete={() => {
+                refreshAfterMutation({ tables: ['products'] });
+              }}
+              onToast={showToast}
             />
           )}
 

@@ -9052,6 +9052,7 @@ export const ERP_I18N: I18nDictionary = {
   'repair.emptyEnd.back': { id: 'Kembali & Tambah Baris', en: 'Go Back & Add Lines' },
   'repair.emptyEnd.proceed': { id: 'Tetap Selesaikan', en: 'Complete Anyway' },
   'contacts.toolbar.import': { id: 'Impor', en: 'Import' },
+  'inventory.toolbar.import': { id: 'Impor', en: 'Import' },
   'import.dialog.title': { id: 'Impor {entity}', en: 'Import {entity}' },
   'import.dialog.subtitle': { id: 'Target perusahaan aktif: {company} — idempotent via external_id, batch maks 500 baris.', en: 'Active company target: {company} — idempotent via external_id, max 500 rows per batch.' },
   'import.tab.upload': { id: 'Unggah & Pratinjau', en: 'Upload & Preview' },

@@ -14,10 +14,11 @@
 // ============================================================================
 
 import crypto from 'node:crypto';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { db } from '../../db';
 import { writeAuditLog } from '../../db/companies';
 import {
+  auditLogs,
   bomLines,
   boms,
   expenses,
@@ -45,6 +46,8 @@ import {
   ImportRowIssue,
   NormalizedPartnerImportRow,
   NormalizedProductImportRow,
+  RollbackBatchCandidate,
+  findBlockingNewerBatch,
   validatePartnerImportRow,
   validateProductImportRow,
 } from './normalize';
@@ -388,6 +391,8 @@ export async function commitPartnersImportBatch(
   let inserted = 0;
   let updated = 0;
   let skipped = 0;
+  const touchedIds: number[] = [];
+  const touchedExternalIds: string[] = [];
 
   for (const row of validRows) {
     const existing = existingByExtId.get(row.externalId);
@@ -408,24 +413,31 @@ export async function commitPartnersImportBatch(
           isShared: row.isShared,
         })
         .where(and(eq(partners.id, existing.id), eq(partners.companyId, ctx.activeCompanyId)));
+      touchedIds.push(existing.id);
+      if (row.externalId) touchedExternalIds.push(row.externalId);
       updated++;
     } else {
-      await tx.insert(partners).values({
-        userId: ctx.workspaceUserId,
-        companyId: ctx.activeCompanyId,
-        isShared: row.isShared,
-        name: row.name,
-        partnerType: row.partnerType,
-        phone: row.phone,
-        email: row.email,
-        city: row.city,
-        address: row.address,
-        npwp: row.npwp,
-        bpomRegPrefix: row.bpomRegPrefix,
-        notes: row.notes,
-        externalSource,
-        externalId: row.externalId,
-      });
+      const [insertedRow] = await tx
+        .insert(partners)
+        .values({
+          userId: ctx.workspaceUserId,
+          companyId: ctx.activeCompanyId,
+          isShared: row.isShared,
+          name: row.name,
+          partnerType: row.partnerType,
+          phone: row.phone,
+          email: row.email,
+          city: row.city,
+          address: row.address,
+          npwp: row.npwp,
+          bpomRegPrefix: row.bpomRegPrefix,
+          notes: row.notes,
+          externalSource,
+          externalId: row.externalId,
+        })
+        .returning({ id: partners.id });
+      if (insertedRow?.id) touchedIds.push(insertedRow.id);
+      if (row.externalId) touchedExternalIds.push(row.externalId);
       inserted++;
     }
   }
@@ -485,6 +497,8 @@ export async function commitPartnersImportBatch(
       skipped,
       failed,
       shareToAllCompanies: shareToAll,
+      touchedIds,
+      touchedExternalIds,
     }),
   });
 
@@ -533,8 +547,9 @@ export async function previewProductsImport(
     issues: ImportRowIssue[];
   }> = [];
   const seenExtIds = new Set<string>();
+  const seenSkus = new Set<string>();
   const extIdsToLookup: string[] = [];
-  const skusToLookup: string[] = [];
+  const lowerSkusToLookup: string[] = [];
   const ownerPartnerExtIds = new Set<string>();
 
   for (let i = 0; i < rawRows.length; i++) {
@@ -542,10 +557,33 @@ export async function previewProductsImport(
     const res = validateProductImportRow(rawRows[i] || {}, rowNum, {
       numberFormat: options?.numberFormat || 'en-US',
       shareToAllCompanies: shareToAll,
+      allowEmptyExternalIdForSkuMatch: true,
     });
     const rawExtId = res.data?.externalId || res.issues[0]?.externalId || '';
     if (res.ok && res.data) {
-      if (seenExtIds.has(res.data.externalId)) {
+      if (res.data.externalId) {
+        if (seenExtIds.has(res.data.externalId)) {
+          parsed.push({
+            rowNumber: rowNum,
+            rawExtId: res.data.externalId,
+            ok: false,
+            issues: [
+              {
+                row: rowNum,
+                externalId: res.data.externalId,
+                field: 'external_id',
+                code: 'DUPLICATE_IN_FILE',
+                message: `external_id "${res.data.externalId}" duplikat di dalam batch.`,
+              },
+            ],
+          });
+          continue;
+        }
+        seenExtIds.add(res.data.externalId);
+        extIdsToLookup.push(res.data.externalId);
+      }
+      const lowerSku = res.data.sku.toLowerCase();
+      if (seenSkus.has(lowerSku)) {
         parsed.push({
           rowNumber: rowNum,
           rawExtId: res.data.externalId,
@@ -554,17 +592,16 @@ export async function previewProductsImport(
             {
               row: rowNum,
               externalId: res.data.externalId,
-              field: 'external_id',
-              code: 'DUPLICATE_IN_FILE',
-              message: `external_id "${res.data.externalId}" duplikat di dalam batch.`,
+              field: 'sku',
+              code: 'DUPLICATE_SKU_IN_FILE',
+              message: `SKU "${res.data.sku}" duplikat di dalam berkas.`,
             },
           ],
         });
         continue;
       }
-      seenExtIds.add(res.data.externalId);
-      extIdsToLookup.push(res.data.externalId);
-      if (allowSkuFallback) skusToLookup.push(res.data.sku);
+      seenSkus.add(lowerSku);
+      lowerSkusToLookup.push(lowerSku);
       if (res.data.ownerPartnerExternalId) {
         ownerPartnerExtIds.add(res.data.ownerPartnerExternalId);
       }
@@ -584,12 +621,15 @@ export async function previewProductsImport(
             )
           )
       : Promise.resolve([]),
-    allowSkuFallback && skusToLookup.length > 0
+    lowerSkusToLookup.length > 0
       ? tx
           .select({ id: products.id, sku: products.sku, name: products.name, externalId: products.externalId })
           .from(products)
           .where(
-            and(inArray(products.sku, skusToLookup), eq(products.companyId, ctx.activeCompanyId))
+            and(
+              inArray(sql`lower(${products.sku})`, lowerSkusToLookup),
+              eq(products.companyId, ctx.activeCompanyId)
+            )
           )
       : Promise.resolve([]),
     ownerPartnerExtIds.size > 0
@@ -655,8 +695,30 @@ export async function previewProductsImport(
       continue;
     }
 
-    const matchExt = byExtId.get(p.data.externalId);
+    const matchExt = p.data.externalId ? byExtId.get(p.data.externalId) : undefined;
+    const matchSku = bySku.get(p.data.sku.toLowerCase());
+
     if (matchExt) {
+      if (matchSku && matchSku.id !== matchExt.id) {
+        const skuErr: ImportRowIssue = {
+          row: p.rowNumber,
+          externalId: p.data.externalId,
+          field: 'sku',
+          code: 'SKU_ALREADY_EXISTS',
+          message: `SKU "${p.data.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`,
+        };
+        failed++;
+        allIssues.push(skuErr);
+        previewRows.push({
+          rowNumber: p.rowNumber,
+          externalId: p.data.externalId,
+          label: `${p.data.sku} — ${p.data.name}`,
+          action: 'error',
+          matchedBy: null,
+          issues: [skuErr],
+        });
+        continue;
+      }
       willUpdate++;
       previewRows.push({
         rowNumber: p.rowNumber,
@@ -670,18 +732,72 @@ export async function previewProductsImport(
       continue;
     }
 
-    const matchSku = allowSkuFallback ? bySku.get(p.data.sku.toLowerCase()) : undefined;
+    if (!p.data.externalId) {
+      if (matchSku) {
+        willUpdate++;
+        skuFallbackCount++;
+        previewRows.push({
+          rowNumber: p.rowNumber,
+          externalId: '-',
+          label: `${p.data.sku} — ${p.data.name}`,
+          action: 'update',
+          matchedBy: 'sku_fallback',
+          note: `Cocok via SKU: produk #${matchSku.id} (${matchSku.name}) — butuh konfirmasi.`,
+          issues: [],
+        });
+        continue;
+      }
+      const extErr: ImportRowIssue = {
+        row: p.rowNumber,
+        externalId: '',
+        field: 'external_id',
+        code: 'EXTERNAL_ID_REQUIRED',
+        message: 'external_id wajib diisi untuk produk baru (hanya boleh kosong jika SKU cocok dengan produk yang sudah ada).',
+      };
+      failed++;
+      allIssues.push(extErr);
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: '-',
+        label: `${p.data.sku} — ${p.data.name}`,
+        action: 'error',
+        matchedBy: null,
+        issues: [extErr],
+      });
+      continue;
+    }
+
     if (matchSku) {
-      willUpdate++;
-      skuFallbackCount++;
+      if (allowSkuFallback) {
+        willUpdate++;
+        skuFallbackCount++;
+        previewRows.push({
+          rowNumber: p.rowNumber,
+          externalId: p.data.externalId,
+          label: `${p.data.sku} — ${p.data.name}`,
+          action: 'update',
+          matchedBy: 'sku_fallback',
+          note: `Cocok via SKU: produk #${matchSku.id} (${matchSku.name}) — butuh konfirmasi.`,
+          issues: [],
+        });
+        continue;
+      }
+      const skuErr: ImportRowIssue = {
+        row: p.rowNumber,
+        externalId: p.data.externalId,
+        field: 'sku',
+        code: 'SKU_ALREADY_EXISTS',
+        message: `SKU "${p.data.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`,
+      };
+      failed++;
+      allIssues.push(skuErr);
       previewRows.push({
         rowNumber: p.rowNumber,
         externalId: p.data.externalId,
         label: `${p.data.sku} — ${p.data.name}`,
-        action: 'update',
-        matchedBy: 'sku_fallback',
-        note: `FALLBACK SKU: cocok ke produk #${matchSku.id} (${matchSku.name}) — butuh konfirmasi.`,
-        issues: [],
+        action: 'error',
+        matchedBy: null,
+        issues: [skuErr],
       });
       continue;
     }
@@ -742,6 +858,7 @@ export async function commitProductsImportBatch(
   const externalSource = buildBatchExternalSource('products', batchCode);
   const shareToAll = Boolean(options.shareToAllCompanies);
   const allowSkuFallback = Boolean(options.allowSkuFallback && options.confirmSkuFallback);
+  const confirmSkuFallback = Boolean(options.confirmSkuFallback);
   const rowOffset = Math.max(0, Math.floor(Number(options.rowOffset || 0)));
 
   const [existingBatch] = await tx
@@ -772,7 +889,7 @@ export async function commitProductsImportBatch(
         fileSha256: options.fileSha256 ? String(options.fileSha256).slice(0, 64) : null,
         status: 'committing',
         shareToAllCompanies: shareToAll,
-        allowSkuFallback,
+        allowSkuFallback: allowSkuFallback || confirmSkuFallback,
         createdByUserId: ctx.actorUserId,
       })
       .returning({ id: importBatches.id });
@@ -780,6 +897,7 @@ export async function commitProductsImportBatch(
   }
 
   const seenExtIds = new Set<string>();
+  const seenSkus = new Set<string>();
   const validRows: NormalizedProductImportRow[] = [];
   const issues: ImportRowIssue[] = [];
   let failed = 0;
@@ -789,29 +907,45 @@ export async function commitProductsImportBatch(
     const res = validateProductImportRow(rawRows[i] || {}, rowNum, {
       numberFormat: options.numberFormat || 'en-US',
       shareToAllCompanies: shareToAll,
+      allowEmptyExternalIdForSkuMatch: true,
     });
     if (!res.ok || !res.data) {
       failed++;
       issues.push(...res.issues);
       continue;
     }
-    if (seenExtIds.has(res.data.externalId)) {
+    if (res.data.externalId) {
+      if (seenExtIds.has(res.data.externalId)) {
+        failed++;
+        issues.push({
+          row: rowNum,
+          externalId: res.data.externalId,
+          field: 'external_id',
+          code: 'DUPLICATE_IN_FILE',
+          message: `external_id "${res.data.externalId}" duplikat di dalam batch.`,
+        });
+        continue;
+      }
+      seenExtIds.add(res.data.externalId);
+    }
+    const lowerSku = res.data.sku.toLowerCase();
+    if (seenSkus.has(lowerSku)) {
       failed++;
       issues.push({
         row: rowNum,
         externalId: res.data.externalId,
-        field: 'external_id',
-        code: 'DUPLICATE_IN_FILE',
-        message: `external_id "${res.data.externalId}" duplikat di dalam batch.`,
+        field: 'sku',
+        code: 'DUPLICATE_SKU_IN_FILE',
+        message: `SKU "${res.data.sku}" duplikat di dalam berkas.`,
       });
       continue;
     }
-    seenExtIds.add(res.data.externalId);
+    seenSkus.add(lowerSku);
     validRows.push(res.data);
   }
 
-  const extIds = validRows.map((r) => r.externalId);
-  const skus = validRows.map((r) => r.sku);
+  const extIds = validRows.map((r) => r.externalId).filter(Boolean);
+  const lowerSkus = validRows.map((r) => r.sku.toLowerCase());
   const ownerExtIds = Array.from(
     new Set(validRows.map((r) => r.ownerPartnerExternalId).filter((v): v is string => Boolean(v)))
   );
@@ -823,11 +957,16 @@ export async function commitProductsImportBatch(
           .from(products)
           .where(and(inArray(products.externalId, extIds), eq(products.companyId, ctx.activeCompanyId)))
       : Promise.resolve([]),
-    allowSkuFallback && skus.length > 0
+    lowerSkus.length > 0
       ? tx
-          .select({ id: products.id, sku: products.sku })
+          .select({ id: products.id, sku: products.sku, name: products.name, externalId: products.externalId })
           .from(products)
-          .where(and(inArray(products.sku, skus), eq(products.companyId, ctx.activeCompanyId)))
+          .where(
+            and(
+              inArray(sql`lower(${products.sku})`, lowerSkus),
+              eq(products.companyId, ctx.activeCompanyId)
+            )
+          )
       : Promise.resolve([]),
     ownerExtIds.length > 0
       ? tx
@@ -851,6 +990,8 @@ export async function commitProductsImportBatch(
   let inserted = 0;
   let updated = 0;
   let skipped = 0;
+  const touchedIds: number[] = [];
+  const touchedExternalIds: string[] = [];
 
   for (const row of validRows) {
     let ownerPartnerId: number | null = null;
@@ -870,11 +1011,65 @@ export async function commitProductsImportBatch(
       ownerPartnerId = resolved;
     }
 
-    const matchExt = byExtId.get(row.externalId);
-    const matchSku = !matchExt && allowSkuFallback ? bySku.get(row.sku.toLowerCase()) : undefined;
-    const matchId = matchExt?.id ?? matchSku?.id;
+    const matchExt = row.externalId ? byExtId.get(row.externalId) : undefined;
+    const matchSku = bySku.get(row.sku.toLowerCase());
+
+    if (matchExt && matchSku && matchSku.id !== matchExt.id) {
+      failed++;
+      issues.push({
+        row: row.rowNumber,
+        externalId: row.externalId,
+        field: 'sku',
+        code: 'SKU_ALREADY_EXISTS',
+        message: `SKU "${row.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`,
+      });
+      continue;
+    }
+
+    let matchId: number | undefined = matchExt?.id;
+    let isSkuFallbackMatch = false;
+    let matchedExistingExtId: string | null = null;
+
+    if (!matchId) {
+      if (!row.externalId) {
+        if (!matchSku) {
+          failed++;
+          issues.push({
+            row: row.rowNumber,
+            externalId: '',
+            field: 'external_id',
+            code: 'EXTERNAL_ID_REQUIRED',
+            message: 'external_id wajib diisi untuk produk baru (hanya boleh kosong jika SKU cocok dengan produk yang sudah ada).',
+          });
+          continue;
+        }
+        if (!confirmSkuFallback) {
+          throw new Error('Pencocokan fallback SKU membutuhkan konfirmasi eksplisit (confirmSkuFallback: true).');
+        }
+        matchId = matchSku.id;
+        matchedExistingExtId = matchSku.externalId ?? null;
+        isSkuFallbackMatch = true;
+      } else if (matchSku) {
+        if (!allowSkuFallback) {
+          failed++;
+          issues.push({
+            row: row.rowNumber,
+            externalId: row.externalId,
+            field: 'sku',
+            code: 'SKU_ALREADY_EXISTS',
+            message: `SKU "${row.sku}" sudah dipakai produk lain (#${matchSku.id}: ${matchSku.name}) di perusahaan ini.`,
+          });
+          continue;
+        }
+        matchId = matchSku.id;
+        matchedExistingExtId = matchSku.externalId ?? null;
+        isSkuFallbackMatch = true;
+      }
+    }
 
     if (matchId) {
+      // Preserve original externalSource so rollback only removes rows CREATED by this batch.
+      // Only attach externalId on SKU fallback if existing record had none and row provides one.
       await tx
         .update(products)
         .set({
@@ -899,37 +1094,48 @@ export async function commitProductsImportBatch(
           tags: row.tags,
           internalNotes: row.internalNotes,
           isShared: row.isShared,
+          ...(isSkuFallbackMatch && !matchedExistingExtId && row.externalId
+            ? { externalId: row.externalId }
+            : {}),
         })
         .where(and(eq(products.id, matchId), eq(products.companyId, ctx.activeCompanyId)));
+      touchedIds.push(matchId);
+      const trackedExt = row.externalId || matchedExistingExtId;
+      if (trackedExt) touchedExternalIds.push(trackedExt);
       updated++;
     } else {
-      await tx.insert(products).values({
-        userId: ctx.workspaceUserId,
-        companyId: ctx.activeCompanyId,
-        isShared: row.isShared,
-        ownerCompanyId: row.ownership === 'trading_owned' ? ctx.activeCompanyId : null,
-        ownerPartnerId,
-        sku: row.sku,
-        name: row.name,
-        category: row.category,
-        ownership: row.ownership,
-        uom: row.uom,
-        unitCost: row.unitCost,
-        salePrice: row.salePrice,
-        minStock: row.minStock.toFixed(2),
-        productType: row.productType,
-        requiresLot: row.requiresLot,
-        trackInventory: row.trackInventory,
-        canSell: row.canSell,
-        canPurchase: row.canPurchase,
-        salesTaxRate: row.salesTaxRate.toFixed(2),
-        purchaseTaxRate: row.purchaseTaxRate.toFixed(2),
-        barcode: row.barcode,
-        tags: row.tags,
-        internalNotes: row.internalNotes,
-        externalSource,
-        externalId: row.externalId,
-      });
+      const [insertedRow] = await tx
+        .insert(products)
+        .values({
+          userId: ctx.workspaceUserId,
+          companyId: ctx.activeCompanyId,
+          isShared: row.isShared,
+          ownerCompanyId: row.ownership === 'trading_owned' ? ctx.activeCompanyId : null,
+          ownerPartnerId,
+          sku: row.sku,
+          name: row.name,
+          category: row.category,
+          ownership: row.ownership,
+          uom: row.uom,
+          unitCost: row.unitCost,
+          salePrice: row.salePrice,
+          minStock: row.minStock.toFixed(2),
+          productType: row.productType,
+          requiresLot: row.requiresLot,
+          trackInventory: row.trackInventory,
+          canSell: row.canSell,
+          canPurchase: row.canPurchase,
+          salesTaxRate: row.salesTaxRate.toFixed(2),
+          purchaseTaxRate: row.purchaseTaxRate.toFixed(2),
+          barcode: row.barcode,
+          tags: row.tags,
+          internalNotes: row.internalNotes,
+          externalSource,
+          externalId: row.externalId,
+        })
+        .returning({ id: products.id });
+      if (insertedRow?.id) touchedIds.push(insertedRow.id);
+      if (row.externalId) touchedExternalIds.push(row.externalId);
       inserted++;
     }
   }
@@ -989,6 +1195,8 @@ export async function commitProductsImportBatch(
       failed,
       shareToAllCompanies: shareToAll,
       allowSkuFallback,
+      touchedIds,
+      touchedExternalIds,
     }),
   });
 
@@ -1082,30 +1290,152 @@ export async function rollbackImportBatch(
   if (!batch) {
     throw new Error(`Batch impor "${safeCode}" tidak ditemukan di perusahaan aktif.`);
   }
-  if (batch.status === 'rolled_back') {
+  if (String(batch.status || '').toLowerCase() === 'rolled_back') {
     return { batchCode: safeCode, deletedCount: 0 };
+  }
+
+  const auditEntityType = entityType === 'partners' ? 'partner' : 'product';
+
+  // Step 2A: Reject rollback if any newer non-ROLLED_BACK batch in the same company & entity
+  // inserted or updated any overlapping row.
+  const allNewerActiveBatches = await tx
+    .select()
+    .from(importBatches)
+    .where(
+      and(
+        eq(importBatches.companyId, ctx.activeCompanyId),
+        eq(importBatches.entityType, entityType),
+        ne(importBatches.id, batch.id),
+        sql`lower(${importBatches.status}) <> 'rolled_back'`
+      )
+    )
+    .orderBy(desc(importBatches.createdAt), desc(importBatches.id));
+
+  const batchCreatedMs = batch.createdAt ? new Date(batch.createdAt).getTime() : 0;
+  const strictlyNewerBatches = allNewerActiveBatches.filter((b) => {
+    const ms = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return ms > batchCreatedMs || (ms === batchCreatedMs && b.id > batch.id);
+  });
+
+  const targetRows =
+    entityType === 'partners'
+      ? await tx
+          .select({ id: partners.id, externalId: partners.externalId })
+          .from(partners)
+          .where(
+            and(
+              eq(partners.companyId, ctx.activeCompanyId),
+              eq(partners.externalSource, batch.externalSource)
+            )
+          )
+      : await tx
+          .select({ id: products.id, externalId: products.externalId })
+          .from(products)
+          .where(
+            and(
+              eq(products.companyId, ctx.activeCompanyId),
+              eq(products.externalSource, batch.externalSource)
+            )
+          );
+
+  const createdIds = targetRows.map((r) => r.id);
+  const createdExtIds = targetRows
+    .map((r) => r.externalId)
+    .filter((v): v is string => Boolean(v));
+
+  if (strictlyNewerBatches.length > 0) {
+    const lookupBatchIds = [batch.id, ...strictlyNewerBatches.map((b) => b.id)];
+    const commitAuditRows = await tx
+      .select({ entityId: auditLogs.entityId, afterJson: auditLogs.afterJson })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.companyId, ctx.activeCompanyId),
+          eq(auditLogs.action, 'import_data_commit'),
+          eq(auditLogs.entityType, auditEntityType),
+          inArray(auditLogs.entityId, lookupBatchIds)
+        )
+      );
+
+    const touchedByBatch = new Map<
+      number,
+      { hasLogs: boolean; allTracked: boolean; ids: Set<number>; extIds: Set<string> }
+    >();
+
+    for (const row of commitAuditRows) {
+      if (!row.entityId) continue;
+      let entry = touchedByBatch.get(row.entityId);
+      if (!entry) {
+        entry = { hasLogs: true, allTracked: true, ids: new Set(), extIds: new Set() };
+        touchedByBatch.set(row.entityId, entry);
+      }
+      try {
+        const parsed = row.afterJson ? JSON.parse(row.afterJson) : {};
+        if (Array.isArray(parsed?.touchedIds)) {
+          for (const id of parsed.touchedIds) {
+            if (typeof id === 'number') entry.ids.add(id);
+          }
+        } else {
+          entry.allTracked = false;
+        }
+        if (Array.isArray(parsed?.touchedExternalIds)) {
+          for (const ext of parsed.touchedExternalIds) {
+            if (typeof ext === 'string' && ext) entry.extIds.add(ext);
+          }
+        }
+      } catch {
+        entry.allTracked = false;
+      }
+    }
+
+    const targetMeta = touchedByBatch.get(batch.id);
+    const targetIdUnion = Array.from(
+      new Set([...createdIds, ...(targetMeta ? Array.from(targetMeta.ids) : [])])
+    );
+    const targetExtUnion = Array.from(
+      new Set([...createdExtIds, ...(targetMeta ? Array.from(targetMeta.extIds) : [])])
+    );
+
+    const candidates: RollbackBatchCandidate[] = strictlyNewerBatches.map((b) => {
+      const meta = touchedByBatch.get(b.id);
+      return {
+        id: b.id,
+        batchCode: b.batchCode,
+        entityType: b.entityType,
+        companyId: b.companyId,
+        status: b.status,
+        updatedCount: b.updatedCount,
+        insertedCount: b.insertedCount,
+        touchedIds: meta && meta.hasLogs && meta.allTracked ? Array.from(meta.ids) : null,
+        touchedExternalIds: meta ? Array.from(meta.extIds) : null,
+      };
+    });
+
+    const blocker = findBlockingNewerBatch(
+      {
+        id: batch.id,
+        entityType: batch.entityType,
+        companyId: batch.companyId,
+        targetIds: targetIdUnion,
+        targetExternalIds: targetExtUnion,
+      },
+      candidates
+    );
+    if (blocker) {
+      throw new Error(blocker.message);
+    }
   }
 
   let deletedCount = 0;
 
   if (entityType === 'partners') {
-    const targetRows = await tx
-      .select({ id: partners.id })
-      .from(partners)
-      .where(
-        and(
-          eq(partners.companyId, ctx.activeCompanyId),
-          eq(partners.externalSource, batch.externalSource)
-        )
-      );
-    const targetIds = targetRows.map((r) => r.id);
-    const refCount = await countPartnerReferences(tx, targetIds);
+    const refCount = await countPartnerReferences(tx, createdIds);
     if (refCount > 0) {
       throw new Error(
         `Rollback ditolak: ${refCount} transaksi/dokumen masih mereferensikan Partner dari batch ${safeCode}.`
       );
     }
-    if (targetIds.length > 0) {
+    if (createdIds.length > 0) {
       await tx
         .delete(partners)
         .where(
@@ -1114,26 +1444,16 @@ export async function rollbackImportBatch(
             eq(partners.externalSource, batch.externalSource)
           )
         );
-      deletedCount = targetIds.length;
+      deletedCount = createdIds.length;
     }
   } else {
-    const targetRows = await tx
-      .select({ id: products.id })
-      .from(products)
-      .where(
-        and(
-          eq(products.companyId, ctx.activeCompanyId),
-          eq(products.externalSource, batch.externalSource)
-        )
-      );
-    const targetIds = targetRows.map((r) => r.id);
-    const refCount = await countProductReferences(tx, targetIds);
+    const refCount = await countProductReferences(tx, createdIds);
     if (refCount > 0) {
       throw new Error(
         `Rollback ditolak: ${refCount} dokumen/BoM/lot masih mereferensikan Produk dari batch ${safeCode}.`
       );
     }
-    if (targetIds.length > 0) {
+    if (createdIds.length > 0) {
       await tx
         .delete(products)
         .where(
@@ -1142,7 +1462,7 @@ export async function rollbackImportBatch(
             eq(products.externalSource, batch.externalSource)
           )
         );
-      deletedCount = targetIds.length;
+      deletedCount = createdIds.length;
     }
   }
 

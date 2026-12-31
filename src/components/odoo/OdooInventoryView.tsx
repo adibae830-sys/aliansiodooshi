@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Settings,
   Trash2,
+  Upload,
   Warehouse,
   X,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { ErpWorkspace, PurchaseRequest } from '../../types/erp';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
+import { OdooImportDialog } from './OdooImportDialog';
 import {
   FG_TRANSFER_STATUS_LABEL,
   formatDate,
@@ -219,6 +221,9 @@ interface OdooInventoryViewProps {
   }) => Promise<void>;
   onRunScheduler?: () => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
+  canImportData?: boolean;
+  onImportComplete?: () => void;
+  onToast?: (type: 'ok' | 'err', text: string) => void;
 }
 
 const SUB_TITLE_KEYS: Record<InventorySubMenu, string> = {
@@ -296,6 +301,9 @@ export function OdooInventoryView({
   onUpsertReorderRule,
   onRunScheduler,
   onJumpToApp,
+  canImportData = false,
+  onImportComplete,
+  onToast,
 }: OdooInventoryViewProps) {
   const { t, language } = useI18n();
   const { getToken, selectedCompanyIds } = useAuth();
@@ -320,6 +328,7 @@ export function OdooInventoryView({
     'all' | 'pending_approval' | 'approved' | 'converted_to_po' | 'rejected'
   >('all');
   const [showPrExportModal, setShowPrExportModal] = useState(false);
+  const [showProductImportModal, setShowProductImportModal] = useState(false);
   const [prExportNotice, setPrExportNotice] = useState<string | null>(null);
   const [convertPrTargetIds, setConvertPrTargetIds] = useState<number[]>([]);
   const [convertPrModalOpen, setConvertPrModalOpen] = useState(false);
@@ -1066,6 +1075,17 @@ export function OdooInventoryView({
                 <Plus className="w-3.5 h-3.5" /> {t('inventory.view.btnNew')}
               </button>
             )}
+          {!isTradingCompany && subMenu === 'products' && canImportData && (
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => setShowProductImportModal(true)}
+              className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{t('inventory.toolbar.import')}</span>
+            </button>
+          )}
           <div className="flex items-center gap-1">
             <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">
               {t(SUB_TITLE_KEYS[subMenu])}
@@ -3603,6 +3623,22 @@ export function OdooInventoryView({
         onClose={() => setShowPrExportModal(false)}
         onExported={(msg) => setPrExportNotice(msg)}
       />
+
+      {!isTradingCompany && canImportData && (
+        <OdooImportDialog
+          isOpen={showProductImportModal}
+          entity="products"
+          entityLabel={t('inventory.view.subProducts')}
+          activeCompanyCode={data.activeCompany?.code || '-'}
+          accentColor={accentColor}
+          getToken={getToken}
+          onClose={() => setShowProductImportModal(false)}
+          onImportComplete={() => {
+            onImportComplete?.();
+          }}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 }

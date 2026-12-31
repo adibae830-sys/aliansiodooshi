@@ -33,7 +33,8 @@ import {
 import { parseXlsxBufferServer } from './xlsxParser';
 
 function parseEntityParam(raw: string): ImportEntityType | null {
-  if (raw === 'partners' || raw === 'products') return raw;
+  if (raw === 'partners' || raw === 'partner') return 'partners';
+  if (raw === 'products' || raw === 'product') return 'products';
   return null;
 }
 

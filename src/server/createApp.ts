@@ -261,7 +261,7 @@ export function createApiApp(): express.Express {
 
   const defaultJsonParser = express.json({ limit: '2mb' });
   app.use((req, res, next) => {
-    if (/^\/api\/import\/(partners|products)\/parse-file\/?$/.test(req.path)) {
+    if (/^\/api\/import\/(partners?|products?)\/parse-file\/?$/.test(req.path)) {
       return next();
     }
     return defaultJsonParser(req, res, next);

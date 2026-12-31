@@ -11,8 +11,10 @@ import path from 'node:path';
 import {
   IMPORT_BATCH_SIZE,
   IMPORT_MAX_FILE_BYTES,
+  UOM_MAP,
   buildCsvTemplateString,
   checkTextFormulaInjection,
+  findBlockingNewerBatch,
   normalizeImportProductCategory,
   normalizeImportUom,
   parseCsvText,
@@ -59,16 +61,21 @@ async function main() {
   assert.notEqual(validateForeignCurrencyRejected('SGD'), null);
   console.log('PASS: Foreign currency rejection (IDR only)');
 
-  // 4. UoM & Product Category normalization (Decision #2)
-  assert.equal(normalizeImportUom('Pcs'), 'Unit');
-  assert.equal(normalizeImportUom('kg'), 'Kg');
-  assert.equal(normalizeImportUom('gram'), 'Gram');
-  assert.equal(normalizeImportUom('bottle'), 'Botol');
+  // 4. UoM & Product Category normalization (Decision #2 + Step 2B strict error)
+  assert.equal(normalizeImportUom('Unit(s)'), 'pcs');
+  assert.equal(normalizeImportUom('Pcs'), 'pcs');
+  assert.equal(normalizeImportUom('Kg'), 'kg');
+  assert.equal(normalizeImportUom('gram'), 'gram');
+  assert.equal(normalizeImportUom('bottle'), 'botol');
+  assert.equal(normalizeImportUom('LTR'), 'liter');
+  assert.equal(normalizeImportUom('satuan_tidak_dikenal'), null);
+  assert.equal(normalizeImportUom(''), null);
+  assert.ok(Object.keys(UOM_MAP).length >= 50);
   assert.equal(normalizeImportProductCategory('All / Saleable / Finished Goods'), 'finished_good');
   assert.equal(normalizeImportProductCategory('Bahan Baku'), 'raw_material');
   assert.equal(normalizeImportProductCategory('kemasan'), 'packaging');
   assert.equal(normalizeImportProductCategory('Unknown Category'), null);
-  console.log('PASS: UoM & Product Category normalization dictionaries');
+  console.log('PASS: Strict UoM & Product Category normalization dictionaries');
 
   // 5. Number parsing (en-US & id-ID)
   assert.deepEqual(parseImportNumber('1,250.50', 'en-US'), { ok: true, value: 1250.5 });
@@ -119,7 +126,7 @@ async function main() {
   assert.ok(formulaPartner.issues.some((i) => i.field === 'phone' && i.code === 'FORMULA_INJECTION'));
   console.log('PASS: Partner row validator (external_id required, default isolated, formula/phone rules)');
 
-  // 8. Product validation (Decision #2, #3, #4, #5)
+  // 8. Product validation (Decision #2-#6 + Step 2B strict rules)
   const validProd = validateProductImportRow(
     {
       external_id: 'odoo_prod_1',
@@ -127,20 +134,179 @@ async function main() {
       name: 'Kapsul Herbal',
       category: 'finished_good',
       ownership: 'factory',
-      uom: 'bottle',
-      unit_cost: '25000',
+      uom: 'Unit(s)',
+      cost_price: '25000',
       sale_price: '45000',
       currency: 'IDR',
+      requires_lot: 'true',
+      shelf_life_days: '730',
       sales_tax_rate: '11.50',
       purchase_tax_rate: '11.25',
+      description: 'Catatan deskripsi produk',
     },
     2,
     { numberFormat: 'en-US', shareToAllCompanies: false }
   );
   assert.equal(validProd.ok, true);
-  assert.equal(validProd.data?.uom, 'Botol');
+  assert.equal(validProd.data?.uom, 'pcs');
+  assert.equal(validProd.data?.unitCost, 25000);
+  assert.equal(validProd.data?.salePrice, 45000);
+  assert.equal(validProd.data?.shelfLifeDays, 730);
   assert.equal(validProd.data?.salesTaxRate, 11.5);
   assert.equal(validProd.data?.purchaseTaxRate, 11.25);
+  assert.equal(validProd.data?.internalNotes, 'Catatan deskripsi produk');
+
+  const unifiedTaxProd = validateProductImportRow(
+    {
+      external_id: 'odoo_prod_tax',
+      sku: 'SVC-001',
+      name: 'Jasa Maklon',
+      product_type: 'service',
+      category: 'finished_good',
+      uom: 'jasa',
+      sale_price: '10000',
+      unit_cost: '0',
+      tax_rate: '11',
+      requires_lot: 'false',
+    },
+    2
+  );
+  assert.equal(unifiedTaxProd.ok, true);
+  assert.equal(unifiedTaxProd.data?.salesTaxRate, 11);
+  assert.equal(unifiedTaxProd.data?.purchaseTaxRate, 11);
+  assert.equal(unifiedTaxProd.data?.shelfLifeDays, null);
+
+  // Unknown UoM must fail
+  const badUomProd = validateProductImportRow(
+    {
+      external_id: 'odoo_prod_uom',
+      sku: 'RM-UOM',
+      name: 'Bahan X',
+      category: 'raw_material',
+      uom: 'karung_aneh',
+      shelf_life_days: '180',
+    },
+    3
+  );
+  assert.equal(badUomProd.ok, false);
+  assert.ok(badUomProd.issues.some((i) => i.field === 'uom' && i.code === 'INVALID_UOM'));
+
+  // Decimal sale_price & unit_cost rejected in en-US and id-ID
+  const decimalProdEn = validateProductImportRow(
+    {
+      external_id: 'odoo_prod_dec1',
+      sku: 'FG-DEC1',
+      name: 'Produk Desimal EN',
+      category: 'finished_good',
+      uom: 'pcs',
+      sale_price: '45000.50',
+      unit_cost: '25000.25',
+      shelf_life_days: '365',
+    },
+    4,
+    { numberFormat: 'en-US' }
+  );
+  assert.equal(decimalProdEn.ok, false);
+  assert.ok(decimalProdEn.issues.some((i) => i.field === 'sale_price' && i.code === 'DECIMAL_NOT_ALLOWED'));
+  assert.ok(decimalProdEn.issues.some((i) => i.field === 'unit_cost' && i.code === 'DECIMAL_NOT_ALLOWED'));
+
+  const decimalProdId = validateProductImportRow(
+    {
+      external_id: 'odoo_prod_dec2',
+      sku: 'FG-DEC2',
+      name: 'Produk Desimal ID',
+      category: 'finished_good',
+      uom: 'Kg',
+      sale_price: '1.250,75',
+      shelf_life_days: '365',
+    },
+    5,
+    { numberFormat: 'id-ID' }
+  );
+  assert.equal(decimalProdId.ok, false);
+  assert.ok(decimalProdId.issues.some((i) => i.field === 'sale_price' && i.code === 'DECIMAL_NOT_ALLOWED'));
+
+  // Tax rate range & precision NUMERIC(5,2)
+  const badTaxProd = validateProductImportRow(
+    {
+      external_id: 'odoo_prod_badtax',
+      sku: 'FG-TAX',
+      name: 'Produk Pajak Salah',
+      category: 'finished_good',
+      uom: 'pcs',
+      sales_tax_rate: '105',
+      purchase_tax_rate: '11.125',
+      shelf_life_days: '365',
+    },
+    6
+  );
+  assert.equal(badTaxProd.ok, false);
+  assert.ok(badTaxProd.issues.some((i) => i.field === 'sales_tax_rate' && i.code === 'OUT_OF_RANGE'));
+  assert.ok(badTaxProd.issues.some((i) => i.field === 'purchase_tax_rate' && i.code === 'TOO_MANY_DECIMALS'));
+
+  // requires_lot=true without shelf_life_days must fail
+  const noShelfLifeProd = validateProductImportRow(
+    {
+      external_id: 'odoo_prod_nosl',
+      sku: 'FG-NOSL',
+      name: 'Produk Lot Tanpa Shelf Life',
+      category: 'finished_good',
+      uom: 'botol',
+      requires_lot: 'true',
+    },
+    7
+  );
+  assert.equal(noShelfLifeProd.ok, false);
+  assert.ok(noShelfLifeProd.issues.some((i) => i.field === 'shelf_life_days' && i.code === 'SHELF_LIFE_REQUIRED'));
+
+  const badShelfLifeProd = validateProductImportRow(
+    {
+      external_id: 'odoo_prod_badsl',
+      sku: 'FG-BADSL',
+      name: 'Produk Shelf Life Negatif',
+      category: 'finished_good',
+      uom: 'botol',
+      requires_lot: 'true',
+      shelf_life_days: '0',
+    },
+    8
+  );
+  assert.equal(badShelfLifeProd.ok, false);
+  assert.ok(badShelfLifeProd.issues.some((i) => i.field === 'shelf_life_days' && i.code === 'INVALID_SHELF_LIFE'));
+
+  // Formula injection on product fields including optional bpom_reg_number
+  const formulaProd = validateProductImportRow(
+    {
+      external_id: 'odoo_prod_inj',
+      sku: '+BAD-SKU',
+      name: '=HYPERLINK("http://evil")',
+      category: 'finished_good',
+      uom: 'pcs',
+      shelf_life_days: '365',
+      bpom_reg_number: '@CMD',
+    },
+    9
+  );
+  assert.equal(formulaProd.ok, false);
+  assert.ok(formulaProd.issues.some((i) => i.field === 'sku' && i.code === 'FORMULA_INJECTION'));
+  assert.ok(formulaProd.issues.some((i) => i.field === 'name' && i.code === 'FORMULA_INJECTION'));
+  assert.ok(formulaProd.issues.some((i) => i.field === 'bpom_reg_number' && i.code === 'FORMULA_INJECTION'));
+
+  // Empty external_id allowed only when caller opts in for SKU fallback check
+  const emptyExtStrict = validateProductImportRow(
+    { sku: 'FG-001', name: 'Produk Lama', category: 'finished_good', uom: 'pcs', shelf_life_days: '365' },
+    10
+  );
+  assert.equal(emptyExtStrict.ok, false);
+  assert.ok(emptyExtStrict.issues.some((i) => i.code === 'EXTERNAL_ID_REQUIRED'));
+
+  const emptyExtSkuFallback = validateProductImportRow(
+    { sku: 'FG-001', name: 'Produk Lama', category: 'finished_good', uom: 'pcs', shelf_life_days: '365' },
+    10,
+    { allowEmptyExternalIdForSkuMatch: true }
+  );
+  assert.equal(emptyExtSkuFallback.ok, true);
+  assert.equal(emptyExtSkuFallback.data?.externalId, '');
 
   const usdProd = validateProductImportRow(
     {
@@ -148,9 +314,11 @@ async function main() {
       sku: 'RM-002',
       name: 'Import Extract',
       category: 'raw_material',
+      uom: 'kg',
       currency: 'USD',
+      shelf_life_days: '365',
     },
-    3
+    11
   );
   assert.equal(usdProd.ok, false);
   assert.ok(usdProd.issues.some((i) => i.code === 'CURRENCY_NOT_IDR'));
@@ -161,25 +329,160 @@ async function main() {
       sku: 'RM-003',
       name: 'Titipan Klien',
       category: 'raw_material',
+      uom: 'kg',
       ownership: 'client_consigned',
+      shelf_life_days: '365',
     },
-    4
+    12
   );
   assert.equal(consignedMissingOwner.ok, false);
   assert.ok(consignedMissingOwner.issues.some((i) => i.code === 'REQUIRED_FOR_CONSIGNED'));
-  console.log('PASS: Product row validator (decimal tax, IDR only, consigned owner check)');
+  console.log('PASS: Product row validator (UoM strict, decimal IDR rejected, NUMERIC(5,2) tax, shelf_life_days, SKU fallback opt-in, formula guard, IDR only, consigned owner)');
 
-  // 9. CSV template & parser round-trip
+  // 9. Rollback dependency blocker (Step 2A)
+  const blockedById = findBlockingNewerBatch(
+    { id: 1, entityType: 'products', companyId: 10, targetIds: [101, 102], targetExternalIds: ['p1', 'p2'] },
+    [
+      {
+        id: 2,
+        batchCode: 'PRD-20261230-NEW01',
+        entityType: 'products',
+        companyId: 10,
+        status: 'completed',
+        insertedCount: 0,
+        updatedCount: 1,
+        touchedIds: [102],
+        touchedExternalIds: ['p2'],
+      },
+    ]
+  );
+  assert.ok(blockedById !== null);
+  assert.equal(blockedById.batchCode, 'PRD-20261230-NEW01');
+  assert.ok(blockedById.message.includes('Batalkan batch PRD-20261230-NEW01 lebih dulu.'));
+
+  const blockedByExtId = findBlockingNewerBatch(
+    { id: 1, entityType: 'products', companyId: 10, targetIds: [101], targetExternalIds: ['ext-overlap'] },
+    [
+      {
+        id: 3,
+        batchCode: 'PRD-20261230-EXT01',
+        entityType: 'products',
+        companyId: 10,
+        status: 'partial',
+        insertedCount: 0,
+        updatedCount: 1,
+        touchedIds: [999],
+        touchedExternalIds: ['ext-overlap'],
+      },
+    ]
+  );
+  assert.ok(blockedByExtId !== null);
+  assert.ok(blockedByExtId.message.includes('Batalkan batch PRD-20261230-EXT01 lebih dulu.'));
+
+  const allowedWhenRolledBack = findBlockingNewerBatch(
+    { id: 1, entityType: 'products', companyId: 10, targetIds: [101, 102], targetExternalIds: ['p1', 'p2'] },
+    [
+      {
+        id: 4,
+        batchCode: 'PRD-OLD-RB',
+        entityType: 'products',
+        companyId: 10,
+        status: 'ROLLED_BACK',
+        insertedCount: 0,
+        updatedCount: 1,
+        touchedIds: [102],
+      },
+    ]
+  );
+  assert.equal(allowedWhenRolledBack, null);
+
+  const allowedWhenDisjoint = findBlockingNewerBatch(
+    { id: 1, entityType: 'products', companyId: 10, targetIds: [101, 102], targetExternalIds: ['p1', 'p2'] },
+    [
+      {
+        id: 5,
+        batchCode: 'PRD-DISJOINT',
+        entityType: 'products',
+        companyId: 10,
+        status: 'completed',
+        insertedCount: 1,
+        updatedCount: 0,
+        touchedIds: [200],
+        touchedExternalIds: ['p200'],
+      },
+    ]
+  );
+  assert.equal(allowedWhenDisjoint, null);
+
+  const allowedDifferentEntityOrCompany = findBlockingNewerBatch(
+    { id: 1, entityType: 'products', companyId: 10, targetIds: [101], targetExternalIds: ['p1'] },
+    [
+      {
+        id: 6,
+        batchCode: 'PRT-OTHER',
+        entityType: 'partners',
+        companyId: 10,
+        status: 'completed',
+        insertedCount: 0,
+        updatedCount: 1,
+        touchedIds: [101],
+      },
+      {
+        id: 7,
+        batchCode: 'PRD-OTHER-CO',
+        entityType: 'products',
+        companyId: 20,
+        status: 'completed',
+        insertedCount: 0,
+        updatedCount: 1,
+        touchedIds: [101],
+      },
+    ]
+  );
+  assert.equal(allowedDifferentEntityOrCompany, null);
+
+  const blockedByLegacyUntracked = findBlockingNewerBatch(
+    { id: 1, entityType: 'partners', companyId: 10, targetIds: [55], targetExternalIds: ['pt-55'] },
+    [
+      {
+        id: 8,
+        batchCode: 'PRT-LEGACY',
+        entityType: 'partners',
+        companyId: 10,
+        status: 'completed',
+        insertedCount: 0,
+        updatedCount: 2,
+        touchedIds: null,
+      },
+    ]
+  );
+  assert.ok(blockedByLegacyUntracked !== null);
+  assert.ok(blockedByLegacyUntracked.message.includes('Batalkan batch PRT-LEGACY lebih dulu.'));
+  console.log('PASS: Rollback dependency blocker (overlap ID, overlap ext_id, ROLLED_BACK ignored, disjoint allowed, cross-entity/company ignored, legacy untracked blocked)');
+
+  // 10. CSV templates & parser round-trip
   const partnerTpl = buildCsvTemplateString('partners');
   const parsedTpl = parseCsvText(partnerTpl);
   assert.ok(parsedTpl.headers.includes('external_id'));
   assert.equal(parsedTpl.rows.length, 1);
   assert.equal(parsedTpl.rows[0].external_id, 'odoo_partner_101');
+
+  const productTpl = buildCsvTemplateString('products');
+  const parsedProdTpl = parseCsvText(productTpl);
+  assert.ok(parsedProdTpl.headers.includes('external_id'));
+  assert.ok(parsedProdTpl.headers.includes('shelf_life_days'));
+  assert.ok(parsedProdTpl.headers.includes('unit_cost'));
+  assert.ok(parsedProdTpl.headers.includes('sale_price'));
+  assert.equal(parsedProdTpl.rows.length, 1);
+  assert.ok(parsedProdTpl.rows[0].name.toUpperCase().includes('CONTOH'));
+  const prodTplCheck = validateProductImportRow(parsedProdTpl.rows[0], 2);
+  assert.equal(prodTplCheck.ok, true, `Product template row must be valid: ${JSON.stringify(prodTplCheck.issues)}`);
+
   const semiCsv = parseCsvText('external_id;name;partner_type\np1;"PT Satu; Jaya";client\n');
   assert.equal(semiCsv.rows[0].name, 'PT Satu; Jaya');
-  console.log('PASS: CSV template & RFC-4180 parser (, and ;)');
+  console.log('PASS: CSV templates (Partner + Product fictional example valid) & RFC-4180 parser (, and ;)');
 
-  // 10. Server-only ExcelJS XLSX parser round-trip + formula cell preservation
+  // 11. Server-only ExcelJS XLSX parser round-trip + formula cell preservation
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Partners');
   ws.addRow(['external_id', 'name', 'partner_type', 'phone']);
@@ -195,7 +498,7 @@ async function main() {
   assert.ok(formulaCheck.issues.some((i) => i.code === 'FORMULA_INJECTION'));
   console.log('PASS: Server-only ExcelJS XLSX parsing & formula rejection');
 
-  // 11. Static checks on migration 032, bootstrap, permissions, COA fix & bundle boundary
+  // 12. Static checks on migration 032, bootstrap, permissions, COA fix, service, routes & UI wiring
   const mig032 = fs.readFileSync(
     path.resolve('src/db/migrations/032_import_infrastructure.sql'),
     'utf8'
@@ -220,11 +523,28 @@ async function main() {
   assert.ok(!coa.includes('rows.slice(0, 200)'));
   assert.ok(coa.includes('MAX_COA_IMPORT_BATCH = 500'));
 
+  const importService = fs.readFileSync(path.resolve('src/server/import/service.ts'), 'utf8');
+  assert.ok(importService.includes('DUPLICATE_SKU_IN_FILE'));
+  assert.ok(importService.includes('SKU_ALREADY_EXISTS'));
+  assert.ok(importService.includes('touchedIds'));
+  assert.ok(importService.includes('findBlockingNewerBatch'));
+  assert.ok(!/eq\(products\.name\b|inArray\(products\.name\b/.test(importService));
+
+  const importRoutes = fs.readFileSync(path.resolve('src/server/import/routes.ts'), 'utf8');
+  assert.ok(importRoutes.includes("raw === 'products' || raw === 'product'"));
+
   const dialog = fs.readFileSync(path.resolve('src/components/odoo/OdooImportDialog.tsx'), 'utf8');
   assert.ok(!dialog.includes('exceljs'));
 
-  console.log('PASS: Static checks (migration 032, no partners/products RLS, bootstrap, import_data perm, COA 500-row limit, exceljs server-only)');
-  console.log('NOTE [NEEDS DB]: Live idempotent upsert, cross-company isolation, audit_logs rows, and FK-guarded rollback require staging PostgreSQL.');
+  const invView = fs.readFileSync(path.resolve('src/components/odoo/OdooInventoryView.tsx'), 'utf8');
+  assert.ok(invView.includes('entity="products"'));
+  assert.ok(invView.includes("t('inventory.toolbar.import')"));
+
+  console.log('PASS: Static checks (migration 032, no partners/products RLS, bootstrap, import_data perm, COA 500-row limit, SKU collision & rollback guards, exceljs server-only, Product Master button wired)');
+  console.log('[DB-SKIP]: previewProductsImport duplicate SKU vs live DB & empty external_id SKU fallback lookup require PostgreSQL.');
+  console.log('[DB-SKIP]: commitProductsImportBatch idempotent re-import & cross-company isolation require PostgreSQL.');
+  console.log('[DB-SKIP]: rollbackImportBatch rejecting older batch when newer active batch touched overlapping rows requires PostgreSQL + audit_logs.');
+  console.log('[DB-SKIP]: FK-guarded rollback when product is referenced by BoM/stock_lots/SO/PO requires PostgreSQL.');
   console.log('ALL ODOO IMPORT CHECKS PASSED');
 }
 
