@@ -31,6 +31,7 @@ interface ImportPreviewRow {
   action: 'insert' | 'update' | 'skip' | 'error';
   matchedBy?: 'external_id' | 'sku_fallback' | null;
   note?: string;
+  warnings?: string[];
   issues: ImportIssue[];
 }
 
@@ -105,10 +106,13 @@ export function OdooImportDialog({
   const [fileName, setFileName] = useState('');
   const [fileSha256, setFileSha256] = useState('');
   const [parsedRows, setParsedRows] = useState<Array<Record<string, unknown>>>([]);
+  const [parsedHeaders, setParsedHeaders] = useState<string[]>([]);
+  const [ignoredColumns, setIgnoredColumns] = useState<string[]>([]);
   const [shareToAllCompanies, setShareToAllCompanies] = useState(false);
   const [numberFormat, setNumberFormat] = useState<'en-US' | 'id-ID'>('en-US');
   const [allowSkuFallback, setAllowSkuFallback] = useState(false);
   const [confirmSkuFallback, setConfirmSkuFallback] = useState(false);
+  const [roundUnitCost, setRoundUnitCost] = useState(false);
 
   const [parsing, setParsing] = useState(false);
   const [previewing, setPreviewing] = useState(false);
@@ -126,6 +130,8 @@ export function OdooImportDialog({
     willSkip: 0,
     failed: 0,
     skuFallbackCount: 0,
+    roundedCostCount: 0,
+    largeRoundingCount: 0,
   });
   const [filterOnlyErrors, setFilterOnlyErrors] = useState(false);
   const [previewPage, setPreviewPage] = useState(1);
@@ -140,9 +146,12 @@ export function OdooImportDialog({
     setFileName('');
     setFileSha256('');
     setParsedRows([]);
+    setParsedHeaders([]);
+    setIgnoredColumns([]);
     setShareToAllCompanies(false);
     setAllowSkuFallback(false);
     setConfirmSkuFallback(false);
+    setRoundUnitCost(false);
     setBatchCode(null);
     setPreviewRows([]);
     setPreviewIssues([]);
@@ -153,6 +162,8 @@ export function OdooImportDialog({
       willSkip: 0,
       failed: 0,
       skuFallbackCount: 0,
+      roundedCostCount: 0,
+      largeRoundingCount: 0,
     });
     setFilterOnlyErrors(false);
     setPreviewPage(1);
@@ -223,6 +234,8 @@ export function OdooImportDialog({
         shareToAll: boolean;
         numFmt: 'en-US' | 'id-ID';
         skuFallback: boolean;
+        roundCost: boolean;
+        headers?: string[];
       }
     ) => {
       setPreviewing(true);
@@ -233,11 +246,14 @@ export function OdooImportDialog({
       const allRows: ImportPreviewRow[] = [];
       const allIssues: ImportIssue[] = [];
       let nextBatchCode: string | undefined;
+      let nextIgnoredCols: string[] = [];
       let willInsert = 0;
       let willUpdate = 0;
       let willSkip = 0;
       let failed = 0;
       let skuFallbackCount = 0;
+      let roundedCostCount = 0;
+      let largeRoundingCount = 0;
 
       try {
         const totalChunks = Math.ceil(rowsToPreview.length / CHUNK_SIZE);
@@ -249,6 +265,7 @@ export function OdooImportDialog({
           );
           const res = await apiRequest<{
             batchCode: string;
+            ignoredColumns?: string[];
             summary: typeof previewSummary;
             rows: ImportPreviewRow[];
             issues: ImportIssue[];
@@ -262,20 +279,28 @@ export function OdooImportDialog({
                 numberFormat: opts.numFmt,
                 shareToAllCompanies: opts.shareToAll,
                 allowSkuFallback: entity === 'products' ? opts.skuFallback : false,
+                roundUnitCost: entity === 'products' ? opts.roundCost : false,
+                headers: opts.headers,
               },
             }),
           });
           nextBatchCode = res.batchCode;
+          if (i === 0 && Array.isArray(res.ignoredColumns)) {
+            nextIgnoredCols = res.ignoredColumns;
+          }
           willInsert += res.summary.willInsert;
           willUpdate += res.summary.willUpdate;
           willSkip += res.summary.willSkip;
           failed += res.summary.failed;
           skuFallbackCount += res.summary.skuFallbackCount;
+          roundedCostCount += res.summary.roundedCostCount || 0;
+          largeRoundingCount += res.summary.largeRoundingCount || 0;
           allRows.push(...res.rows);
           allIssues.push(...res.issues);
         }
 
         setBatchCode(nextBatchCode || null);
+        setIgnoredColumns(nextIgnoredCols);
         setPreviewRows(allRows);
         setPreviewIssues(allIssues);
         setPreviewSummary({
@@ -285,6 +310,8 @@ export function OdooImportDialog({
           willSkip,
           failed,
           skuFallbackCount,
+          roundedCostCount,
+          largeRoundingCount,
         });
         setPreviewPage(1);
       } catch (err) {
@@ -318,6 +345,7 @@ export function OdooImportDialog({
       const parsed = await apiRequest<{
         fileName: string;
         fileSha256: string;
+        headers?: string[];
         totalRows: number;
         rows: Array<Record<string, unknown>>;
       }>(`/api/import/${entity}/parse-file`, getToken, {
@@ -325,13 +353,17 @@ export function OdooImportDialog({
         body: JSON.stringify({ fileName: file.name, fileBase64 }),
       });
 
+      const fileHeaders = Array.isArray(parsed.headers) ? parsed.headers : [];
       setFileName(parsed.fileName);
       setFileSha256(parsed.fileSha256);
+      setParsedHeaders(fileHeaders);
       setParsedRows(parsed.rows);
       await runPreview(parsed.rows, {
         shareToAll: shareToAllCompanies,
         numFmt: numberFormat,
         skuFallback: allowSkuFallback,
+        roundCost: roundUnitCost,
+        headers: fileHeaders,
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('import.err.parseFailed'));
@@ -388,6 +420,7 @@ export function OdooImportDialog({
               shareToAllCompanies,
               allowSkuFallback: entity === 'products' ? allowSkuFallback : false,
               confirmSkuFallback: entity === 'products' ? confirmSkuFallback : false,
+              roundUnitCost: entity === 'products' ? roundUnitCost : false,
               chunkIndex: i,
               totalChunks,
             },
@@ -588,6 +621,8 @@ export function OdooImportDialog({
                           shareToAll: next,
                           numFmt: numberFormat,
                           skuFallback: allowSkuFallback,
+                          roundCost: roundUnitCost,
+                          headers: parsedHeaders,
                         });
                       }
                     }}
@@ -611,6 +646,8 @@ export function OdooImportDialog({
                               shareToAll: shareToAllCompanies,
                               numFmt: next,
                               skuFallback: allowSkuFallback,
+                              roundCost: roundUnitCost,
+                              headers: parsedHeaders,
                             });
                           }
                         }}
@@ -633,12 +670,36 @@ export function OdooImportDialog({
                               shareToAll: shareToAllCompanies,
                               numFmt: numberFormat,
                               skuFallback: next,
+                              roundCost: roundUnitCost,
+                              headers: parsedHeaders,
                             });
                           }
                         }}
                         className="rounded border-slate-300"
                       />
                       <span>{t('import.opt.allowSkuFallback')}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={roundUnitCost}
+                        disabled={isBusy}
+                        onChange={async (e) => {
+                          const next = e.target.checked;
+                          setRoundUnitCost(next);
+                          if (parsedRows.length > 0 && !commitResult) {
+                            await runPreview(parsedRows, {
+                              shareToAll: shareToAllCompanies,
+                              numFmt: numberFormat,
+                              skuFallback: allowSkuFallback,
+                              roundCost: next,
+                              headers: parsedHeaders,
+                            });
+                          }
+                        }}
+                        className="rounded border-slate-300"
+                      />
+                      <span>{t('import.opt.roundUnitCost')}</span>
                     </label>
                   </>
                 )}
@@ -746,6 +807,30 @@ export function OdooImportDialog({
                     </div>
                   </div>
 
+                  {ignoredColumns.length > 0 && (
+                    <div className="p-2.5 rounded border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span className="break-words">
+                        {t('import.warn.ignoredColumns', {
+                          count: ignoredColumns.length,
+                          columns: ignoredColumns.join(', '),
+                        })}
+                      </span>
+                    </div>
+                  )}
+
+                  {previewSummary.roundedCostCount > 0 && (
+                    <div className="p-2.5 rounded border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>
+                        {t('import.warn.roundedCostSummary', {
+                          count: previewSummary.roundedCostCount,
+                          largeCount: previewSummary.largeRoundingCount,
+                        })}
+                      </span>
+                    </div>
+                  )}
+
                   {previewSummary.skuFallbackCount > 0 && (
                     <label className="p-2.5 rounded border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 flex items-center gap-2 cursor-pointer">
                       <input
@@ -838,7 +923,16 @@ export function OdooImportDialog({
                                   ))}
                                 </ul>
                               ) : (
-                                row.note || '-'
+                                <div className="space-y-0.5">
+                                  <div>{row.note || '-'}</div>
+                                  {row.warnings && row.warnings.length > 0 && (
+                                    <ul className="space-y-0.5 text-amber-700 dark:text-amber-300">
+                                      {row.warnings.map((w, idx) => (
+                                        <li key={idx}>{w}</li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
                               )}
                             </td>
                           </tr>

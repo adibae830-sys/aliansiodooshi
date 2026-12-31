@@ -14,7 +14,9 @@ import {
   UOM_MAP,
   buildCsvTemplateString,
   checkTextFormulaInjection,
+  cleanFloatNoise,
   findBlockingNewerBatch,
+  findIgnoredImportHeaders,
   normalizeImportProductCategory,
   normalizeImportUom,
   parseCsvText,
@@ -244,7 +246,7 @@ async function main() {
   assert.ok(badTaxProd.issues.some((i) => i.field === 'sales_tax_rate' && i.code === 'OUT_OF_RANGE'));
   assert.ok(badTaxProd.issues.some((i) => i.field === 'purchase_tax_rate' && i.code === 'TOO_MANY_DECIMALS'));
 
-  // requires_lot=true without shelf_life_days must fail
+  // Step 2B: requires_lot=true without shelf_life_days is now ALLOWED (optional at product level)
   const noShelfLifeProd = validateProductImportRow(
     {
       external_id: 'odoo_prod_nosl',
@@ -256,8 +258,9 @@ async function main() {
     },
     7
   );
-  assert.equal(noShelfLifeProd.ok, false);
-  assert.ok(noShelfLifeProd.issues.some((i) => i.field === 'shelf_life_days' && i.code === 'SHELF_LIFE_REQUIRED'));
+  assert.equal(noShelfLifeProd.ok, true);
+  assert.equal(noShelfLifeProd.data?.requiresLot, true);
+  assert.equal(noShelfLifeProd.data?.shelfLifeDays, null);
 
   const badShelfLifeProd = validateProductImportRow(
     {
@@ -460,12 +463,177 @@ async function main() {
   assert.ok(blockedByLegacyUntracked.message.includes('Batalkan batch PRT-LEGACY lebih dulu.'));
   console.log('PASS: Rollback dependency blocker (overlap ID, overlap ext_id, ROLLED_BACK ignored, disjoint allowed, cross-entity/company ignored, legacy untracked blocked)');
 
+  // 9b. Step 2B — Real Odoo Export Compatibility (aliases, paths, tracking, rounding, unknown cols)
+  assert.equal(normalizeImportProductCategory('All / Bahan Baku / Bahan Kemas'), 'packaging');
+  assert.equal(normalizeImportProductCategory('All / Bahan Baku / Bahan Utama'), 'raw_material');
+  assert.equal(normalizeImportProductCategory('All / Saleable / Produk Jadi'), 'finished_good');
+  assert.equal(normalizeImportProductCategory('All / Saleable'), 'finished_good');
+  assert.equal(cleanFloatNoise(12.530000000000001), 12.53);
+
+  const odooPartnerRes = validatePartnerImportRow(
+    {
+      'External ID': '__export__.res_partner_777_a1b2c3d4',
+      Name: 'PT Ekspor Odoo Asli',
+      partner_type: 'client',
+      Phone: '+6281299988877',
+      Email: 'halo@odooasli.co.id',
+      City: 'Surabaya',
+      'Tax ID': '02.345.678.9-012.000',
+    },
+    2
+  );
+  assert.equal(odooPartnerRes.ok, true);
+  assert.equal(odooPartnerRes.data?.externalId, '__export__.res_partner_777_a1b2c3d4');
+  assert.equal(odooPartnerRes.data?.npwp, '02.345.678.9-012.000');
+
+  const odooRows = [
+    {
+      'External ID': '__export__.product_template_4343_ff67d9fa',
+      'Internal Reference': 'ODOO-FG-01',
+      Name: 'Fiktif Kapsul Temulawak 60s',
+      'Product Category': 'All / Saleable / Produk Jadi',
+      'Product Type': 'Storable Product',
+      'Unit of Measure': 'Unit(s)',
+      'Sales Price': '20000.0',
+      Cost: '12500.0',
+      Tracking: 'By Lots',
+      'Product Tags': 'herbal,bpom',
+    },
+    {
+      'External ID': '__export__.product_template_4344_1122aabb',
+      'Internal Reference': 'ODOO-RM-01',
+      Name: 'Fiktif Ekstrak Jahe Merah',
+      'Product Category': 'All / Bahan Baku / Bahan Utama',
+      'Product Type': 'Consumable',
+      'Unit of Measure': 'Kg',
+      'Sales Price': '0',
+      Cost: '85000',
+      Tracking: 'No Tracking',
+      'Product Tags': 'ekstrak',
+    },
+    {
+      'External ID': '__export__.product_template_4345_cc33ddee',
+      'Internal Reference': 'ODOO-PKG-01',
+      Name: 'Fiktif Botol Amber 60ml',
+      'Product Category': 'All / Bahan Baku / Bahan Kemas',
+      'Product Type': 'Storable Product',
+      'Unit of Measure': 'Unit(s)',
+      'Sales Price': '0',
+      Cost: '2500',
+      Tracking: 'By Lots',
+    },
+    {
+      'External ID': '__export__.product_template_4346_99887766',
+      'Internal Reference': 'ODOO-SVC-01',
+      Name: 'Fiktif Jasa Pengemasan',
+      'Product Category': 'All / Saleable',
+      'Product Type': 'Service',
+      'Unit of Measure': 'Unit(s)',
+      'Sales Price': '5000',
+      Cost: '0',
+      Tracking: 'No Tracking',
+    },
+    {
+      'External ID': '__export__.product_template_4347_55443322',
+      'Internal Reference': 'ODOO-DEC-01',
+      Name: 'Fiktif Bahan Desimal Kecil',
+      'Product Category': 'All / Bahan Baku / Bahan Utama',
+      'Product Type': 'Storable Product',
+      'Unit of Measure': 'gram',
+      'Sales Price': '0',
+      Cost: '12.530000000000001',
+      Tracking: 'By Lots',
+    },
+  ];
+
+  const r0 = validateProductImportRow(odooRows[0], 2);
+  assert.equal(r0.ok, true);
+  assert.equal(r0.data?.externalId, '__export__.product_template_4343_ff67d9fa');
+  assert.equal(r0.data?.category, 'finished_good');
+  assert.equal(r0.data?.productType, 'goods');
+  assert.equal(r0.data?.uom, 'pcs');
+  assert.equal(r0.data?.salePrice, 20000);
+  assert.equal(r0.data?.unitCost, 12500);
+  assert.equal(r0.data?.requiresLot, true);
+  assert.equal(r0.data?.tags, 'herbal,bpom');
+
+  const r1 = validateProductImportRow(odooRows[1], 3);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.data?.category, 'raw_material');
+  assert.equal(r1.data?.productType, 'goods');
+  assert.equal(r1.data?.uom, 'kg');
+  assert.equal(r1.data?.requiresLot, false);
+
+  const r2 = validateProductImportRow(odooRows[2], 4);
+  assert.equal(r2.ok, true);
+  assert.equal(r2.data?.category, 'packaging'); // last segment wins over Bahan Baku!
+  assert.equal(r2.data?.requiresLot, true);
+
+  const r3 = validateProductImportRow(odooRows[3], 5);
+  assert.equal(r3.ok, true);
+  assert.equal(r3.data?.category, 'finished_good');
+  assert.equal(r3.data?.productType, 'service');
+  assert.equal(r3.data?.requiresLot, false);
+
+  // Decimal cost rejected when roundUnitCost=false (default)
+  const r4Strict = validateProductImportRow(odooRows[4], 6, { roundUnitCost: false });
+  assert.equal(r4Strict.ok, false);
+  assert.ok(r4Strict.issues.some((i) => i.field === 'unit_cost' && i.code === 'DECIMAL_NOT_ALLOWED'));
+
+  // Decimal cost rounded with float noise stripped when roundUnitCost=true
+  const r4Rounded = validateProductImportRow(odooRows[4], 6, { roundUnitCost: true });
+  assert.equal(r4Rounded.ok, true);
+  assert.equal(r4Rounded.data?.unitCost, 13);
+  assert.ok(r4Rounded.warnings?.some((w) => w.includes('dibulatkan dari 12.53 menjadi 13')));
+
+  // Small non-zero cost (< 10) emits "pembulatan besar" warning
+  const smallCostRounded = validateProductImportRow(
+    { ...odooRows[4], 'External ID': '__export__.product_template_4348_tiny0001', Cost: '4.6' },
+    7,
+    { roundUnitCost: true }
+  );
+  assert.equal(smallCostRounded.ok, true);
+  assert.equal(smallCostRounded.data?.unitCost, 5);
+  assert.ok(smallCostRounded.warnings?.some((w) => w.includes('pembulatan besar')));
+
+  // sale_price remains strictly integer even when roundUnitCost=true
+  const decSaleEvenWhenRoundingCost = validateProductImportRow(
+    { ...odooRows[0], 'Sales Price': '20000.5' },
+    8,
+    { roundUnitCost: true }
+  );
+  assert.equal(decSaleEvenWhenRoundingCost.ok, false);
+  assert.ok(
+    decSaleEvenWhenRoundingCost.issues.some(
+      (i) => i.field === 'sale_price' && i.code === 'DECIMAL_NOT_ALLOWED'
+    )
+  );
+
+  // By Unique Serial Number rejected with clear error
+  const serialRes = validateProductImportRow(
+    { ...odooRows[0], Tracking: 'By Unique Serial Number' },
+    9
+  );
+  assert.equal(serialRes.ok, false);
+  assert.ok(serialRes.issues.some((i) => i.code === 'SERIAL_NOT_SUPPORTED'));
+
+  // Unknown columns reported as warnings (not errors)
+  const ignoredCols = findIgnoredImportHeaders('products', [
+    'External ID',
+    'Internal Reference',
+    'Name',
+    'Custom Odoo Field',
+    'Unused Extra Column',
+  ]);
+  assert.deepEqual(ignoredCols, ['Custom Odoo Field', 'Unused Extra Column']);
+  console.log('PASS: Step 2B real Odoo export compatibility (aliases, path-last category, Tracking/Serial, optional shelf_life_days, .0 ints, float noise & cost rounding, __export__ ID, ignored columns warning)');
+
   // 10. CSV templates & parser round-trip
   const partnerTpl = buildCsvTemplateString('partners');
   const parsedTpl = parseCsvText(partnerTpl);
   assert.ok(parsedTpl.headers.includes('external_id'));
   assert.equal(parsedTpl.rows.length, 1);
-  assert.equal(parsedTpl.rows[0].external_id, 'odoo_partner_101');
+  assert.ok(parsedTpl.rows[0].external_id.startsWith('__export__.res_partner_'));
 
   const productTpl = buildCsvTemplateString('products');
   const parsedProdTpl = parseCsvText(productTpl);

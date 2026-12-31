@@ -147,12 +147,16 @@ export function createImportRouter(): Router {
           options.numberFormat === 'id-ID' ? 'id-ID' : 'en-US';
         const ctx = getActorContext(req);
 
+        const headers = Array.isArray(options.headers)
+          ? options.headers.map((h: unknown) => String(h ?? ''))
+          : undefined;
         const result =
           entity === 'partners'
             ? await previewPartnersImport(db, ctx, rows, {
                 batchCode: options.batchCode,
                 rowOffset: options.rowOffset,
                 shareToAllCompanies: Boolean(options.shareToAllCompanies),
+                headers,
               })
             : await previewProductsImport(db, ctx, rows, {
                 batchCode: options.batchCode,
@@ -160,6 +164,8 @@ export function createImportRouter(): Router {
                 numberFormat,
                 shareToAllCompanies: Boolean(options.shareToAllCompanies),
                 allowSkuFallback: Boolean(options.allowSkuFallback),
+                roundUnitCost: Boolean(options.roundUnitCost),
+                headers,
               });
 
         return res.json(result);
@@ -208,6 +214,7 @@ export function createImportRouter(): Router {
                 shareToAllCompanies: Boolean(options.shareToAllCompanies),
                 allowSkuFallback: Boolean(options.allowSkuFallback),
                 confirmSkuFallback: Boolean(options.confirmSkuFallback),
+                roundUnitCost: Boolean(options.roundUnitCost),
                 chunkIndex: options.chunkIndex,
                 totalChunks: options.totalChunks,
               });

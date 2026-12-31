@@ -59,12 +59,18 @@ export interface NormalizedProductImportRow {
   tags: string | null;
   internalNotes: string | null;
   isShared: boolean;
+  roundedCost?: {
+    from: number;
+    to: number;
+    largeRounding: boolean;
+  } | null;
 }
 
 export interface RowValidationResult<T> {
   ok: boolean;
   data?: T;
   issues: ImportRowIssue[];
+  warnings?: string[];
 }
 
 export const PARTNER_TEMPLATE_HEADERS = [
@@ -255,12 +261,14 @@ const CATEGORY_MAP: Record<string, 'finished_good' | 'raw_material' | 'packaging
   fg: 'finished_good',
   'barang jadi': 'finished_good',
   'produk jadi': 'finished_good',
+  saleable: 'finished_good',
   raw_material: 'raw_material',
   raw_materials: 'raw_material',
   'raw material': 'raw_material',
   'raw materials': 'raw_material',
   rm: 'raw_material',
   'bahan baku': 'raw_material',
+  'bahan utama': 'raw_material',
   'bahan aktif': 'raw_material',
   'bahan penolong': 'raw_material',
   ekstrak: 'raw_material',
@@ -274,14 +282,17 @@ const CATEGORY_MAP: Record<string, 'finished_good' | 'raw_material' | 'packaging
 export function normalizeImportProductCategory(
   raw: unknown
 ): 'finished_good' | 'raw_material' | 'packaging' | null {
-  const s = cleanCellString(raw).toLowerCase();
+  const s = cleanCellString(raw).toLowerCase().replace(/\s+/g, ' ');
   if (!s) return null;
-  if (CATEGORY_MAP[s]) return CATEGORY_MAP[s];
-  // Support Odoo hierarchical complete_name like "All / Saleable / Finished Goods"
-  const parts = s.split('/').map((p) => p.trim()).filter(Boolean);
+  // Support Odoo hierarchical paths like "All / Bahan Baku / Bahan Kemas" (last segment first)
+  const parts = s
+    .split('/')
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
   for (let i = parts.length - 1; i >= 0; i--) {
     if (CATEGORY_MAP[parts[i]]) return CATEGORY_MAP[parts[i]];
   }
+  if (CATEGORY_MAP[s]) return CATEGORY_MAP[s];
   return null;
 }
 
@@ -319,12 +330,19 @@ const PRODUCT_TYPE_MAP: Record<string, NormalizedProductImportRow['productType']
   goods: 'goods',
   product: 'goods',
   consu: 'goods',
+  consumable: 'goods',
   storable: 'goods',
+  'storable product': 'goods',
   barang: 'goods',
   service: 'service',
   jasa: 'service',
   combo: 'combo',
 };
+
+export function cleanFloatNoise(num: number): number {
+  if (!Number.isFinite(num)) return num;
+  return Number.parseFloat(num.toPrecision(12));
+}
 
 // ----------------------------------------------------------------------------
 // Number / Boolean / Date / Lot helpers
@@ -499,18 +517,93 @@ export function parseCsvText(rawText: string): {
   return { headers, rows };
 }
 
-function getField(raw: Record<string, unknown>, aliases: string[]): unknown {
+export function normalizeHeaderKey(raw: string): string {
+  return raw
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+const PARTNER_HEADER_ALIASES = {
+  external_id: ['external_id', 'id', 'externalid'],
+  name: ['name', 'display_name'],
+  partner_type: ['partner_type', 'partnertype', 'type'],
+  phone: ['phone', 'mobile'],
+  email: ['email'],
+  city: ['city'],
+  address: ['address', 'street'],
+  npwp: ['npwp', 'vat', 'tax_id'],
+  bpom_reg_prefix: ['bpom_reg_prefix', 'bpomregprefix'],
+  notes: ['notes', 'comment'],
+} as const;
+
+const PRODUCT_HEADER_ALIASES = {
+  external_id: ['external_id', 'id', 'externalid'],
+  currency: ['currency', 'currency_code', 'currency_id'],
+  sku: ['sku', 'default_code', 'internal_reference'],
+  name: ['name'],
+  category: ['category', 'categ_id', 'product_category'],
+  ownership: ['ownership'],
+  owner_partner_external_id: ['owner_partner_external_id', 'owner_partner_id'],
+  uom: ['uom', 'uom_id', 'unit_of_measure'],
+  unit_cost: ['unit_cost', 'cost_price', 'standard_price', 'cost'],
+  sale_price: ['sale_price', 'list_price', 'sales_price'],
+  min_stock: ['min_stock'],
+  product_type: ['product_type', 'type'],
+  requires_lot: ['requires_lot', 'tracking'],
+  shelf_life_days: ['shelf_life_days', 'expiry_days', 'expiration_time'],
+  can_sell: ['can_sell', 'sale_ok'],
+  can_purchase: ['can_purchase', 'purchase_ok'],
+  tax_rate: ['tax_rate'],
+  sales_tax_rate: ['sales_tax_rate'],
+  purchase_tax_rate: ['purchase_tax_rate'],
+  barcode: ['barcode'],
+  tags: ['tags', 'product_tags'],
+  internal_notes: ['internal_notes', 'description'],
+  bpom_reg_number: ['bpom_reg_number'],
+} as const;
+
+const KNOWN_PARTNER_HEADER_KEYS = new Set<string>(
+  Object.values(PARTNER_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
+);
+const KNOWN_PRODUCT_HEADER_KEYS = new Set<string>(
+  Object.values(PRODUCT_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
+);
+
+export function findIgnoredImportHeaders(
+  entity: ImportEntityType,
+  rawHeaders: string[]
+): string[] {
+  const known = entity === 'partners' ? KNOWN_PARTNER_HEADER_KEYS : KNOWN_PRODUCT_HEADER_KEYS;
+  const seen = new Set<string>();
+  const ignored: string[] = [];
+  for (const h of rawHeaders) {
+    const trimmed = String(h || '').replace(/^\uFEFF/, '').trim();
+    if (!trimmed) continue;
+    const norm = normalizeHeaderKey(trimmed);
+    if (!known.has(norm) && !seen.has(norm)) {
+      seen.add(norm);
+      ignored.push(trimmed);
+    }
+  }
+  return ignored;
+}
+
+function getField(raw: Record<string, unknown>, aliases: readonly string[]): unknown {
   for (const key of aliases) {
     if (key in raw && raw[key] !== undefined) return raw[key];
   }
-  // Case-insensitive fallback lookup
-  const lowerMap = new Map<string, string>();
+  // Normalized case-insensitive / space-underscore fallback lookup
+  const normMap = new Map<string, string>();
   for (const k of Object.keys(raw)) {
-    lowerMap.set(k.trim().toLowerCase(), k);
+    const nk = normalizeHeaderKey(k);
+    if (!normMap.has(nk)) normMap.set(nk, k);
   }
   for (const key of aliases) {
-    const found = lowerMap.get(key.toLowerCase());
-    if (found) return raw[found];
+    const found = normMap.get(normalizeHeaderKey(key));
+    if (found !== undefined) return raw[found];
   }
   return undefined;
 }
@@ -524,7 +617,7 @@ export function validatePartnerImportRow(
   options?: { shareToAllCompanies?: boolean }
 ): RowValidationResult<NormalizedPartnerImportRow> {
   const issues: ImportRowIssue[] = [];
-  const externalId = cleanCellString(getField(raw, ['external_id', 'id', 'externalId']));
+  const externalId = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.external_id));
 
   const pushIssue = (field: string, code: string, message: string) => {
     issues.push({ row: rowNumber, externalId, field, code, message });
@@ -539,7 +632,7 @@ export function validatePartnerImportRow(
     if (!fc.ok) pushIssue('external_id', 'FORMULA_INJECTION', fc.reason);
   }
 
-  const name = cleanCellString(getField(raw, ['name', 'display_name']));
+  const name = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.name));
   if (!name) {
     pushIssue('name', 'REQUIRED', 'Nama partner wajib diisi.');
   } else if (name.length > 200) {
@@ -549,7 +642,7 @@ export function validatePartnerImportRow(
     if (!fc.ok) pushIssue('name', 'FORMULA_INJECTION', fc.reason);
   }
 
-  const rawPartnerType = cleanCellString(getField(raw, ['partner_type', 'partnerType', 'type']));
+  const rawPartnerType = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.partner_type));
   let partnerType: NormalizedPartnerImportRow['partnerType'] = 'client';
   if (!rawPartnerType) {
     pushIssue(
@@ -570,7 +663,7 @@ export function validatePartnerImportRow(
     }
   }
 
-  const phone = cleanCellString(getField(raw, ['phone', 'mobile']));
+  const phone = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.phone));
   if (phone) {
     if (phone.length > 40) {
       pushIssue('phone', 'TOO_LONG', 'Nomor telepon maksimal 40 karakter.');
@@ -580,7 +673,7 @@ export function validatePartnerImportRow(
     }
   }
 
-  const email = cleanCellString(getField(raw, ['email']));
+  const email = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.email));
   if (email) {
     if (email.length > 160) {
       pushIssue('email', 'TOO_LONG', 'Email maksimal 160 karakter.');
@@ -595,7 +688,7 @@ export function validatePartnerImportRow(
 
   const checkOptionalText = (
     field: string,
-    aliases: string[],
+    aliases: readonly string[],
     maxLen: number
   ): string | null => {
     const val = cleanCellString(getField(raw, aliases));
@@ -612,11 +705,15 @@ export function validatePartnerImportRow(
     return val;
   };
 
-  const city = checkOptionalText('city', ['city'], 100);
-  const address = checkOptionalText('address', ['address', 'street'], 500);
-  const npwp = checkOptionalText('npwp', ['npwp', 'vat'], 60);
-  const bpomRegPrefix = checkOptionalText('bpom_reg_prefix', ['bpom_reg_prefix', 'bpomRegPrefix'], 60);
-  const notes = checkOptionalText('notes', ['notes', 'comment'], 2000);
+  const city = checkOptionalText('city', PARTNER_HEADER_ALIASES.city, 100);
+  const address = checkOptionalText('address', PARTNER_HEADER_ALIASES.address, 500);
+  const npwp = checkOptionalText('npwp', PARTNER_HEADER_ALIASES.npwp, 60);
+  const bpomRegPrefix = checkOptionalText(
+    'bpom_reg_prefix',
+    PARTNER_HEADER_ALIASES.bpom_reg_prefix,
+    60
+  );
+  const notes = checkOptionalText('notes', PARTNER_HEADER_ALIASES.notes, 2000);
 
   if (issues.length > 0) {
     return { ok: false, issues };
@@ -643,7 +740,7 @@ export function validatePartnerImportRow(
 }
 
 // ----------------------------------------------------------------------------
-// Product Row Validator (Decision #2, #3, #4, #5, #6 + Step 2 strict rules)
+// Product Row Validator (Decision #2-#6 + Step 2 & Step 2B Odoo compatibility)
 // ----------------------------------------------------------------------------
 export function validateProductImportRow(
   raw: Record<string, unknown>,
@@ -652,11 +749,14 @@ export function validateProductImportRow(
     numberFormat?: ImportNumberFormat;
     shareToAllCompanies?: boolean;
     allowEmptyExternalIdForSkuMatch?: boolean;
+    roundUnitCost?: boolean;
   }
 ): RowValidationResult<NormalizedProductImportRow> {
   const issues: ImportRowIssue[] = [];
+  const warnings: string[] = [];
   const numberFormat = options?.numberFormat || 'en-US';
-  const externalId = cleanCellString(getField(raw, ['external_id', 'id', 'externalId']));
+  const roundUnitCost = Boolean(options?.roundUnitCost);
+  const externalId = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.external_id));
 
   const pushIssue = (field: string, code: string, message: string) => {
     issues.push({ row: rowNumber, externalId, field, code, message });
@@ -674,15 +774,15 @@ export function validateProductImportRow(
   }
 
   const currencyErr = validateForeignCurrencyRejected(
-    getField(raw, ['currency', 'currency_code', 'currency_id'])
+    getField(raw, PRODUCT_HEADER_ALIASES.currency)
   );
   if (currencyErr) {
     pushIssue('currency', 'CURRENCY_NOT_IDR', currencyErr);
   }
 
-  const sku = cleanCellString(getField(raw, ['sku', 'default_code']));
+  const sku = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.sku));
   if (!sku) {
-    pushIssue('sku', 'REQUIRED', 'SKU (default_code) wajib diisi.');
+    pushIssue('sku', 'REQUIRED', 'SKU (Internal Reference / default_code) wajib diisi.');
   } else if (sku.length > 80) {
     pushIssue('sku', 'TOO_LONG', 'SKU maksimal 80 karakter.');
   } else {
@@ -690,7 +790,7 @@ export function validateProductImportRow(
     if (!fc.ok) pushIssue('sku', 'FORMULA_INJECTION', fc.reason);
   }
 
-  const name = cleanCellString(getField(raw, ['name']));
+  const name = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.name));
   if (!name) {
     pushIssue('name', 'REQUIRED', 'Nama produk wajib diisi.');
   } else if (name.length > 200) {
@@ -700,7 +800,7 @@ export function validateProductImportRow(
     if (!fc.ok) pushIssue('name', 'FORMULA_INJECTION', fc.reason);
   }
 
-  const rawCategory = getField(raw, ['category', 'categ_id']);
+  const rawCategory = getField(raw, PRODUCT_HEADER_ALIASES.category);
   const category = normalizeImportProductCategory(rawCategory);
   if (!category) {
     pushIssue(
@@ -710,7 +810,7 @@ export function validateProductImportRow(
     );
   }
 
-  const rawOwnership = cleanCellString(getField(raw, ['ownership'])) || 'factory';
+  const rawOwnership = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.ownership)) || 'factory';
   const ownership = OWNERSHIP_MAP[rawOwnership.toLowerCase()];
   if (!ownership) {
     pushIssue(
@@ -721,7 +821,7 @@ export function validateProductImportRow(
   }
 
   const ownerPartnerExternalId = cleanCellString(
-    getField(raw, ['owner_partner_external_id', 'owner_partner_id'])
+    getField(raw, PRODUCT_HEADER_ALIASES.owner_partner_external_id)
   );
   if (ownerPartnerExternalId) {
     const fc = checkTextFormulaInjection(ownerPartnerExternalId);
@@ -735,7 +835,7 @@ export function validateProductImportRow(
     );
   }
 
-  const rawUom = getField(raw, ['uom', 'uom_id']);
+  const rawUom = getField(raw, PRODUCT_HEADER_ALIASES.uom);
   const rawUomStr = cleanCellString(rawUom);
   const uom = normalizeImportUom(rawUom);
   if (!rawUomStr) {
@@ -754,89 +854,141 @@ export function validateProductImportRow(
   }
 
   const unitCostRes = parseImportNumber(
-    getField(raw, ['unit_cost', 'cost_price', 'standard_price']),
+    getField(raw, PRODUCT_HEADER_ALIASES.unit_cost),
     numberFormat
   );
-  if (!unitCostRes.ok) pushIssue('unit_cost', 'INVALID_NUMBER', unitCostRes.reason);
-  else if (unitCostRes.value < 0) pushIssue('unit_cost', 'NEGATIVE_VALUE', 'unit_cost tidak boleh negatif.');
-  else if (!Number.isInteger(unitCostRes.value)) {
-    pushIssue('unit_cost', 'DECIMAL_NOT_ALLOWED', 'unit_cost/cost_price harus berupa bilangan bulat IDR (nilai desimal ditolak).');
+  let resolvedUnitCost = 0;
+  let roundedCost: NormalizedProductImportRow['roundedCost'] = null;
+  if (!unitCostRes.ok) {
+    pushIssue('unit_cost', 'INVALID_NUMBER', unitCostRes.reason);
+  } else if (unitCostRes.value < 0) {
+    pushIssue('unit_cost', 'NEGATIVE_VALUE', 'unit_cost tidak boleh negatif.');
+  } else {
+    const cleaned = cleanFloatNoise(unitCostRes.value);
+    if (Number.isInteger(cleaned)) {
+      resolvedUnitCost = cleaned;
+    } else if (roundUnitCost) {
+      resolvedUnitCost = Math.round(cleaned);
+      const largeRounding = cleaned > 0 && cleaned < 10;
+      roundedCost = { from: cleaned, to: resolvedUnitCost, largeRounding };
+      warnings.push(
+        largeRounding
+          ? `Cost dibulatkan dari ${cleaned} menjadi ${resolvedUnitCost} (pembulatan besar).`
+          : `Cost dibulatkan dari ${cleaned} menjadi ${resolvedUnitCost}.`
+      );
+    } else {
+      pushIssue(
+        'unit_cost',
+        'DECIMAL_NOT_ALLOWED',
+        'unit_cost/cost_price harus berupa bilangan bulat IDR (nilai desimal ditolak; centang "Bulatkan biaya ke rupiah terdekat" bila diperlukan).'
+      );
+    }
   }
 
-  const salePriceRes = parseImportNumber(getField(raw, ['sale_price', 'list_price']), numberFormat);
-  if (!salePriceRes.ok) pushIssue('sale_price', 'INVALID_NUMBER', salePriceRes.reason);
-  else if (salePriceRes.value < 0) pushIssue('sale_price', 'NEGATIVE_VALUE', 'sale_price tidak boleh negatif.');
-  else if (!Number.isInteger(salePriceRes.value)) {
-    pushIssue('sale_price', 'DECIMAL_NOT_ALLOWED', 'sale_price harus berupa bilangan bulat IDR (nilai desimal ditolak).');
+  const salePriceRes = parseImportNumber(
+    getField(raw, PRODUCT_HEADER_ALIASES.sale_price),
+    numberFormat
+  );
+  let resolvedSalePrice = 0;
+  if (!salePriceRes.ok) {
+    pushIssue('sale_price', 'INVALID_NUMBER', salePriceRes.reason);
+  } else if (salePriceRes.value < 0) {
+    pushIssue('sale_price', 'NEGATIVE_VALUE', 'sale_price tidak boleh negatif.');
+  } else {
+    const cleanedSale = cleanFloatNoise(salePriceRes.value);
+    if (!Number.isInteger(cleanedSale)) {
+      pushIssue('sale_price', 'DECIMAL_NOT_ALLOWED', 'sale_price harus berupa bilangan bulat IDR (nilai desimal ditolak).');
+    } else {
+      resolvedSalePrice = cleanedSale;
+    }
   }
 
-  const minStockRes = parseImportNumber(getField(raw, ['min_stock']), numberFormat);
+  const minStockRes = parseImportNumber(
+    getField(raw, PRODUCT_HEADER_ALIASES.min_stock),
+    numberFormat
+  );
   if (!minStockRes.ok) pushIssue('min_stock', 'INVALID_NUMBER', minStockRes.reason);
   else if (minStockRes.value < 0) pushIssue('min_stock', 'NEGATIVE_VALUE', 'min_stock tidak boleh negatif.');
 
-  const rawProductType = cleanCellString(getField(raw, ['product_type', 'type'])) || 'goods';
+  const rawProductType =
+    cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.product_type)).replace(/\s+/g, ' ') ||
+    'goods';
   const productType = PRODUCT_TYPE_MAP[rawProductType.toLowerCase()];
   if (!productType) {
     pushIssue(
       'product_type',
       'INVALID_ENUM',
-      `product_type "${rawProductType}" tidak valid (gunakan goods/service/combo).`
+      `product_type "${rawProductType}" tidak valid (gunakan Storable Product/Consumable/Goods/Service/Combo).`
     );
   }
 
-  const requiresLotRes = parseImportBoolean(
-    getField(raw, ['requires_lot', 'tracking']),
-    productType !== 'service'
-  );
-  // Support Odoo tracking strings 'lot'/'serial'/'none'
+  const rawTrackingRaw = getField(raw, PRODUCT_HEADER_ALIASES.requires_lot);
+  const rawTracking = cleanCellString(rawTrackingRaw).toLowerCase().replace(/\s+/g, ' ');
   let requiresLot = productType !== 'service';
-  const rawTracking = cleanCellString(getField(raw, ['requires_lot', 'tracking'])).toLowerCase();
-  if (rawTracking === 'lot' || rawTracking === 'serial') {
+  if (
+    rawTracking === 'by unique serial number' ||
+    rawTracking === 'by serial number' ||
+    rawTracking === 'serial number' ||
+    rawTracking === 'serial'
+  ) {
+    pushIssue(
+      'requires_lot',
+      'SERIAL_NOT_SUPPORTED',
+      'Tracking "By Unique Serial Number" belum didukung. Gunakan "By Lots" atau "No Tracking".'
+    );
+  } else if (
+    rawTracking === 'by lots' ||
+    rawTracking === 'by lot' ||
+    rawTracking === 'lot' ||
+    rawTracking === 'lots'
+  ) {
     requiresLot = true;
-  } else if (rawTracking === 'none') {
+  } else if (rawTracking === 'no tracking' || rawTracking === 'none') {
     requiresLot = false;
-  } else if (!requiresLotRes.ok) {
-    pushIssue('requires_lot', 'INVALID_BOOLEAN', requiresLotRes.reason);
   } else {
-    requiresLot = requiresLotRes.value;
+    const requiresLotRes = parseImportBoolean(rawTrackingRaw, productType !== 'service');
+    if (!requiresLotRes.ok) {
+      pushIssue('requires_lot', 'INVALID_BOOLEAN', requiresLotRes.reason);
+    } else {
+      requiresLot = requiresLotRes.value;
+    }
   }
 
-  const rawShelfLife = getField(raw, ['shelf_life_days', 'expiry_days', 'expiration_time']);
+  // Step 2B: shelf_life_days is OPTIONAL at product level (expiry_date remains required at opening-stock lot level).
+  const rawShelfLife = getField(raw, PRODUCT_HEADER_ALIASES.shelf_life_days);
   const rawShelfLifeStr = cleanCellString(rawShelfLife);
   let shelfLifeDays: number | null = null;
-  if (!rawShelfLifeStr) {
-    if (requiresLot) {
-      pushIssue(
-        'shelf_life_days',
-        'SHELF_LIFE_REQUIRED',
-        'Produk dengan requires_lot=true wajib mengisi shelf_life_days (bilangan bulat positif hari).'
-      );
-    }
-  } else {
+  if (rawShelfLifeStr) {
     const slRes = parseImportNumber(rawShelfLife, numberFormat);
     if (!slRes.ok) {
       pushIssue('shelf_life_days', 'INVALID_SHELF_LIFE', slRes.reason);
-    } else if (!Number.isInteger(slRes.value) || slRes.value <= 0 || slRes.value > 36500) {
-      pushIssue(
-        'shelf_life_days',
-        'INVALID_SHELF_LIFE',
-        'shelf_life_days harus berupa bilangan bulat positif antara 1 sampai 36500 hari.'
-      );
     } else {
-      shelfLifeDays = slRes.value;
+      const cleanedSl = cleanFloatNoise(slRes.value);
+      if (!Number.isInteger(cleanedSl) || cleanedSl <= 0 || cleanedSl > 36500) {
+        pushIssue(
+          'shelf_life_days',
+          'INVALID_SHELF_LIFE',
+          'shelf_life_days harus berupa bilangan bulat positif antara 1 sampai 36500 hari.'
+        );
+      } else {
+        shelfLifeDays = cleanedSl;
+      }
     }
   }
 
-  const canSellRes = parseImportBoolean(getField(raw, ['can_sell', 'sale_ok']), true);
+  const canSellRes = parseImportBoolean(getField(raw, PRODUCT_HEADER_ALIASES.can_sell), true);
   if (!canSellRes.ok) pushIssue('can_sell', 'INVALID_BOOLEAN', canSellRes.reason);
 
-  const canPurchaseRes = parseImportBoolean(getField(raw, ['can_purchase', 'purchase_ok']), true);
+  const canPurchaseRes = parseImportBoolean(
+    getField(raw, PRODUCT_HEADER_ALIASES.can_purchase),
+    true
+  );
   if (!canPurchaseRes.ok) pushIssue('can_purchase', 'INVALID_BOOLEAN', canPurchaseRes.reason);
 
-  const unifiedTaxRaw = getField(raw, ['tax_rate']);
+  const unifiedTaxRaw = getField(raw, PRODUCT_HEADER_ALIASES.tax_rate);
   const salesTaxRaw =
-    cleanCellString(getField(raw, ['sales_tax_rate'])) !== ''
-      ? getField(raw, ['sales_tax_rate'])
+    cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.sales_tax_rate)) !== ''
+      ? getField(raw, PRODUCT_HEADER_ALIASES.sales_tax_rate)
       : unifiedTaxRaw;
   const salesTaxRes =
     cleanCellString(salesTaxRaw) === ''
@@ -850,8 +1002,8 @@ export function validateProductImportRow(
   }
 
   const purchaseTaxRaw =
-    cleanCellString(getField(raw, ['purchase_tax_rate'])) !== ''
-      ? getField(raw, ['purchase_tax_rate'])
+    cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.purchase_tax_rate)) !== ''
+      ? getField(raw, PRODUCT_HEADER_ALIASES.purchase_tax_rate)
       : unifiedTaxRaw;
   const purchaseTaxRes =
     cleanCellString(purchaseTaxRaw) === ''
@@ -864,7 +1016,11 @@ export function validateProductImportRow(
     pushIssue('purchase_tax_rate', 'TOO_MANY_DECIMALS', 'purchase_tax_rate maksimal 2 angka desimal (NUMERIC(5,2)).');
   }
 
-  const checkOptionalText = (field: string, aliases: string[], maxLen: number): string | null => {
+  const checkOptionalText = (
+    field: string,
+    aliases: readonly string[],
+    maxLen: number
+  ): string | null => {
     const val = cleanCellString(getField(raw, aliases));
     if (!val) return null;
     if (val.length > maxLen) {
@@ -879,19 +1035,24 @@ export function validateProductImportRow(
     return val;
   };
 
-  const barcode = checkOptionalText('barcode', ['barcode'], 80);
-  const tags = checkOptionalText('tags', ['tags'], 300);
-  const internalNotes = checkOptionalText('internal_notes', ['internal_notes', 'description'], 2000);
+  const barcode = checkOptionalText('barcode', PRODUCT_HEADER_ALIASES.barcode, 80);
+  const tags = checkOptionalText('tags', PRODUCT_HEADER_ALIASES.tags, 300);
+  const internalNotes = checkOptionalText(
+    'internal_notes',
+    PRODUCT_HEADER_ALIASES.internal_notes,
+    2000
+  );
   // Extra security check if caller passes optional non-schema columns in CSV
-  checkOptionalText('bpom_reg_number', ['bpom_reg_number'], 80);
+  checkOptionalText('bpom_reg_number', PRODUCT_HEADER_ALIASES.bpom_reg_number, 80);
 
   if (issues.length > 0 || !category || !ownership || !productType || !uom) {
-    return { ok: false, issues };
+    return { ok: false, issues, warnings };
   }
 
   return {
     ok: true,
     issues: [],
+    warnings,
     data: {
       rowNumber,
       externalId,
@@ -901,8 +1062,8 @@ export function validateProductImportRow(
       ownership,
       ownerPartnerExternalId: ownerPartnerExternalId || null,
       uom,
-      unitCost: unitCostRes.ok ? unitCostRes.value : 0,
-      salePrice: salePriceRes.ok ? salePriceRes.value : 0,
+      unitCost: resolvedUnitCost,
+      salePrice: resolvedSalePrice,
       minStock: minStockRes.ok ? Math.round(minStockRes.value * 100) / 100 : 0,
       productType,
       requiresLot,
@@ -916,6 +1077,7 @@ export function validateProductImportRow(
       tags,
       internalNotes,
       isShared: Boolean(options?.shareToAllCompanies),
+      roundedCost,
     },
   };
 }
@@ -999,7 +1161,7 @@ export function buildCsvTemplateString(entity: ImportEntityType): string {
   if (entity === 'partners') {
     const header = PARTNER_TEMPLATE_HEADERS.join(',');
     const example = [
-      'odoo_partner_101',
+      '__export__.res_partner_101_abcd1234',
       '"PT Contoh Mitra Herbal"',
       'client',
       '+6281234567890',
@@ -1014,20 +1176,20 @@ export function buildCsvTemplateString(entity: ImportEntityType): string {
   }
   const header = PRODUCT_TEMPLATE_HEADERS.join(',');
   const example = [
-    'odoo_prod_contoh_001',
+    '__export__.product_template_9999_contoh01',
     'CONTOH-FG-001',
     '"CONTOH - Kapsul Herbal Fiktif 500mg"',
-    'goods',
-    'finished_good',
+    'Storable Product',
+    '"All / Saleable / Produk Jadi"',
     'factory',
     '',
-    'botol',
-    '45000',
+    'Unit(s)',
+    '45000.0',
     '25000',
     'IDR',
     '100',
-    'true',
-    '730',
+    'By Lots',
+    '',
     'true',
     'true',
     '11.00',

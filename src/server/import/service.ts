@@ -48,6 +48,7 @@ import {
   NormalizedProductImportRow,
   RollbackBatchCandidate,
   findBlockingNewerBatch,
+  findIgnoredImportHeaders,
   validatePartnerImportRow,
   validateProductImportRow,
 } from './normalize';
@@ -68,12 +69,14 @@ export interface ImportPreviewRow {
   action: 'insert' | 'update' | 'skip' | 'error';
   matchedBy?: 'external_id' | 'sku_fallback' | null;
   note?: string;
+  warnings?: string[];
   issues: ImportRowIssue[];
 }
 
 export interface ImportPreviewResult {
   entityType: ImportEntityType;
   batchCode: string;
+  ignoredColumns: string[];
   summary: {
     total: number;
     willInsert: number;
@@ -81,9 +84,33 @@ export interface ImportPreviewResult {
     willSkip: number;
     failed: number;
     skuFallbackCount: number;
+    roundedCostCount: number;
+    largeRoundingCount: number;
   };
   rows: ImportPreviewRow[];
   issues: ImportRowIssue[];
+}
+
+function resolveIgnoredColumns(
+  entity: ImportEntityType,
+  rawRows: Array<Record<string, unknown>>,
+  explicitHeaders?: string[]
+): string[] {
+  if (Array.isArray(explicitHeaders) && explicitHeaders.length > 0) {
+    return findIgnoredImportHeaders(entity, explicitHeaders);
+  }
+  const seen = new Set<string>();
+  const collected: string[] = [];
+  for (const r of rawRows) {
+    if (!r || typeof r !== 'object') continue;
+    for (const k of Object.keys(r)) {
+      if (!seen.has(k)) {
+        seen.add(k);
+        collected.push(k);
+      }
+    }
+  }
+  return findIgnoredImportHeaders(entity, collected);
 }
 
 export interface ImportCommitResult {
@@ -143,12 +170,14 @@ export async function previewPartnersImport(
     batchCode?: string;
     rowOffset?: number;
     shareToAllCompanies?: boolean;
+    headers?: string[];
   }
 ): Promise<ImportPreviewResult> {
   assertBatchLength(rawRows);
   const batchCode = assertValidBatchCode(options?.batchCode) || generateImportBatchCode('partners');
   const shareToAll = Boolean(options?.shareToAllCompanies);
   const rowOffset = Math.max(0, Math.floor(Number(options?.rowOffset || 0)));
+  const ignoredColumns = resolveIgnoredColumns('partners', rawRows, options?.headers);
 
   const parsed: Array<{
     rowNumber: number;
@@ -266,6 +295,7 @@ export async function previewPartnersImport(
   return {
     entityType: 'partners',
     batchCode,
+    ignoredColumns,
     summary: {
       total: rawRows.length,
       willInsert,
@@ -273,6 +303,8 @@ export async function previewPartnersImport(
       willSkip,
       failed,
       skuFallbackCount: 0,
+      roundedCostCount: 0,
+      largeRoundingCount: 0,
     },
     rows: previewRows,
     issues: allIssues,
@@ -531,13 +563,17 @@ export async function previewProductsImport(
     numberFormat?: ImportNumberFormat;
     shareToAllCompanies?: boolean;
     allowSkuFallback?: boolean;
+    roundUnitCost?: boolean;
+    headers?: string[];
   }
 ): Promise<ImportPreviewResult> {
   assertBatchLength(rawRows);
   const batchCode = assertValidBatchCode(options?.batchCode) || generateImportBatchCode('products');
   const shareToAll = Boolean(options?.shareToAllCompanies);
   const allowSkuFallback = Boolean(options?.allowSkuFallback);
+  const roundUnitCost = Boolean(options?.roundUnitCost);
   const rowOffset = Math.max(0, Math.floor(Number(options?.rowOffset || 0)));
+  const ignoredColumns = resolveIgnoredColumns('products', rawRows, options?.headers);
 
   const parsed: Array<{
     rowNumber: number;
@@ -545,6 +581,7 @@ export async function previewProductsImport(
     ok: boolean;
     data?: NormalizedProductImportRow;
     issues: ImportRowIssue[];
+    warnings?: string[];
   }> = [];
   const seenExtIds = new Set<string>();
   const seenSkus = new Set<string>();
@@ -558,6 +595,7 @@ export async function previewProductsImport(
       numberFormat: options?.numberFormat || 'en-US',
       shareToAllCompanies: shareToAll,
       allowEmptyExternalIdForSkuMatch: true,
+      roundUnitCost,
     });
     const rawExtId = res.data?.externalId || res.issues[0]?.externalId || '';
     if (res.ok && res.data) {
@@ -606,7 +644,14 @@ export async function previewProductsImport(
         ownerPartnerExtIds.add(res.data.ownerPartnerExternalId);
       }
     }
-    parsed.push({ rowNumber: rowNum, rawExtId, ok: res.ok, data: res.data, issues: res.issues });
+    parsed.push({
+      rowNumber: rowNum,
+      rawExtId,
+      ok: res.ok,
+      data: res.data,
+      issues: res.issues,
+      warnings: res.warnings || [],
+    });
   }
 
   const [existingByExtRows, existingBySkuRows, ownerPartnerRows] = await Promise.all([
@@ -658,6 +703,8 @@ export async function previewProductsImport(
   let willSkip = 0;
   let failed = 0;
   let skuFallbackCount = 0;
+  let roundedCostCount = 0;
+  let largeRoundingCount = 0;
 
   for (const p of parsed) {
     if (!p.ok || !p.data) {
@@ -719,6 +766,10 @@ export async function previewProductsImport(
         });
         continue;
       }
+      if (p.data.roundedCost) {
+        roundedCostCount++;
+        if (p.data.roundedCost.largeRounding) largeRoundingCount++;
+      }
       willUpdate++;
       previewRows.push({
         rowNumber: p.rowNumber,
@@ -727,6 +778,7 @@ export async function previewProductsImport(
         action: 'update',
         matchedBy: 'external_id',
         note: `Cocok via external_id (ID #${matchExt.id})`,
+        warnings: p.warnings,
         issues: [],
       });
       continue;
@@ -734,6 +786,10 @@ export async function previewProductsImport(
 
     if (!p.data.externalId) {
       if (matchSku) {
+        if (p.data.roundedCost) {
+          roundedCostCount++;
+          if (p.data.roundedCost.largeRounding) largeRoundingCount++;
+        }
         willUpdate++;
         skuFallbackCount++;
         previewRows.push({
@@ -743,6 +799,7 @@ export async function previewProductsImport(
           action: 'update',
           matchedBy: 'sku_fallback',
           note: `Cocok via SKU: produk #${matchSku.id} (${matchSku.name}) — butuh konfirmasi.`,
+          warnings: p.warnings,
           issues: [],
         });
         continue;
@@ -769,6 +826,10 @@ export async function previewProductsImport(
 
     if (matchSku) {
       if (allowSkuFallback) {
+        if (p.data.roundedCost) {
+          roundedCostCount++;
+          if (p.data.roundedCost.largeRounding) largeRoundingCount++;
+        }
         willUpdate++;
         skuFallbackCount++;
         previewRows.push({
@@ -778,6 +839,7 @@ export async function previewProductsImport(
           action: 'update',
           matchedBy: 'sku_fallback',
           note: `Cocok via SKU: produk #${matchSku.id} (${matchSku.name}) — butuh konfirmasi.`,
+          warnings: p.warnings,
           issues: [],
         });
         continue;
@@ -802,6 +864,10 @@ export async function previewProductsImport(
       continue;
     }
 
+    if (p.data.roundedCost) {
+      roundedCostCount++;
+      if (p.data.roundedCost.largeRounding) largeRoundingCount++;
+    }
     willInsert++;
     previewRows.push({
       rowNumber: p.rowNumber,
@@ -810,6 +876,7 @@ export async function previewProductsImport(
       action: 'insert',
       matchedBy: null,
       note: shareToAll ? 'Akan dibuat sebagai data shared lintas PT' : 'Akan dibuat untuk PT aktif',
+      warnings: p.warnings,
       issues: [],
     });
   }
@@ -817,6 +884,7 @@ export async function previewProductsImport(
   return {
     entityType: 'products',
     batchCode,
+    ignoredColumns,
     summary: {
       total: rawRows.length,
       willInsert,
@@ -824,6 +892,8 @@ export async function previewProductsImport(
       willSkip,
       failed,
       skuFallbackCount,
+      roundedCostCount,
+      largeRoundingCount,
     },
     rows: previewRows,
     issues: allIssues,
@@ -843,6 +913,7 @@ export async function commitProductsImportBatch(
     shareToAllCompanies?: boolean;
     allowSkuFallback?: boolean;
     confirmSkuFallback?: boolean;
+    roundUnitCost?: boolean;
     totalChunks?: number;
     chunkIndex?: number;
   }
@@ -859,6 +930,7 @@ export async function commitProductsImportBatch(
   const shareToAll = Boolean(options.shareToAllCompanies);
   const allowSkuFallback = Boolean(options.allowSkuFallback && options.confirmSkuFallback);
   const confirmSkuFallback = Boolean(options.confirmSkuFallback);
+  const roundUnitCost = Boolean(options.roundUnitCost);
   const rowOffset = Math.max(0, Math.floor(Number(options.rowOffset || 0)));
 
   const [existingBatch] = await tx
@@ -908,6 +980,7 @@ export async function commitProductsImportBatch(
       numberFormat: options.numberFormat || 'en-US',
       shareToAllCompanies: shareToAll,
       allowEmptyExternalIdForSkuMatch: true,
+      roundUnitCost,
     });
     if (!res.ok || !res.data) {
       failed++;
