@@ -1,16 +1,22 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Columns3,
+  Copy,
   Download,
   List,
+  Loader2,
   Lock,
   MoreVertical,
   Plus,
+  Printer,
   Settings,
   SquarePen,
   Star,
@@ -18,8 +24,10 @@ import {
   Trash2,
   TrendingUp,
   Upload,
+  X,
   Calendar as CalendarIcon,
 } from 'lucide-react';
+import { ApiError, apiRequest } from '../../lib/api';
 import { Bom, ErpWorkspace, ManufacturingOrder, Product, Workcenter } from '../../types/erp';
 import {
   formatDate,
@@ -378,7 +386,38 @@ const MO_OPTIONAL_COLUMNS: Array<{
 
 const STORAGE_MO_COLS_KEY = 'herbamaklon_mrp_list_cols_v1';
 const STORAGE_MO_STARS_KEY = 'herbamaklon_mrp_stars_v1';
+const STORAGE_BOM_DETAIL_TAB_KEY = 'shi_bom_detail_tab_session';
 const MO_PAGE_SIZE = 15;
+
+type BomDetailTab = 'components' | 'operations' | 'byproducts' | 'miscellaneous';
+
+interface BomNavContext {
+  ids: number[];
+  offset: number;
+  total: number;
+}
+
+function readSavedBomDetailTab(): BomDetailTab {
+  try {
+    if (typeof sessionStorage === 'undefined') return 'components';
+    const raw = sessionStorage.getItem(STORAGE_BOM_DETAIL_TAB_KEY);
+    if (raw === 'operations' || raw === 'byproducts' || raw === 'miscellaneous') {
+      return raw;
+    }
+    return 'components';
+  } catch {
+    return 'components';
+  }
+}
+
+function saveBomDetailTab(tab: BomDetailTab): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.setItem(STORAGE_BOM_DETAIL_TAB_KEY, tab);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function OdooManufacturingView({
   data,
@@ -454,6 +493,12 @@ export function OdooManufacturingView({
   >(initialMoId ? 'form' : 'list');
   const [selectedMoId, setSelectedMoId] = useState<number | null>(initialMoId ?? null);
   const [selectedBomId, setSelectedBomId] = useState<number | null>(null);
+  const [bomNavContext, setBomNavContext] = useState<BomNavContext | null>(null);
+  const [bomDetailTab, setBomDetailTab] = useState<BomDetailTab>(() => readSavedBomDetailTab());
+  const [bomActionMenuOpen, setBomActionMenuOpen] = useState(false);
+  const [bomActionBusy, setBomActionBusy] = useState(false);
+  const [bomDeleteConfirmOpen, setBomDeleteConfirmOpen] = useState(false);
+  const [bomDeleteBlockedMsg, setBomDeleteBlockedMsg] = useState<string | null>(null);
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
@@ -514,6 +559,7 @@ export function OdooManufacturingView({
 
   const colMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
   const optionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const bomActionMenuRef = useRef<HTMLDivElement | null>(null);
 
   // BOM New Version state
   const [bomVerOpen, setBomVerOpen] = useState(false);
@@ -569,7 +615,15 @@ export function OdooManufacturingView({
     setBpDraft([]);
     setBpErr(null);
     setAltGroupDraft({});
+    setBomActionMenuOpen(false);
+    setBomDeleteConfirmOpen(false);
+    setBomDeleteBlockedMsg(null);
   }, [selectedBomId]);
+
+  const handleSelectBomDetailTab = (tab: BomDetailTab) => {
+    setBomDetailTab(tab);
+    saveBomDetailTab(tab);
+  };
 
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const canCreateMo = useMemo(() => {
@@ -608,6 +662,9 @@ export function OdooManufacturingView({
       }
       if (optionsMenuRef.current && !optionsMenuRef.current.contains(e.target as Node)) {
         setOptionsMenuOpen(false);
+      }
+      if (bomActionMenuRef.current && !bomActionMenuRef.current.contains(e.target as Node)) {
+        setBomActionMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -674,6 +731,101 @@ export function OdooManufacturingView({
       setBomVerOpen(false);
     }
   }, [selectedBom?.id]);
+
+  const bomNavIndex =
+    selectedBom && bomNavContext ? bomNavContext.ids.indexOf(selectedBom.id) : -1;
+  const showBomPager = Boolean(
+    subMenu === 'bom' &&
+      viewMode === 'form' &&
+      selectedBom &&
+      bomNavContext &&
+      bomNavIndex >= 0 &&
+      bomNavContext.total > 0
+  );
+  const bomIsArchived = selectedBom
+    ? String(selectedBom.versionStatus || '').toLowerCase() === 'archived'
+    : false;
+
+  const handleBomArchiveToggle = async (action: 'archive' | 'unarchive') => {
+    if (!selectedBom || !getToken || bomActionBusy) return;
+    setBomActionMenuOpen(false);
+    setBomActionBusy(true);
+    try {
+      const endpoint =
+        action === 'archive' ? '/api/boms/bulk-archive' : '/api/boms/bulk-unarchive';
+      await apiRequest<{ ok: boolean; count: number }>(endpoint, getToken, {
+        method: 'POST',
+        body: JSON.stringify({ selectAll: false, bomIds: [selectedBom.id] }),
+      });
+      onImportComplete?.();
+      onToast?.(
+        'ok',
+        action === 'archive'
+          ? t('bom.detail.archiveSuccess', { code: selectedBom.code })
+          : t('bom.detail.unarchiveSuccess', { code: selectedBom.code })
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('bom.detail.actionError');
+      onToast?.('err', msg);
+    } finally {
+      setBomActionBusy(false);
+    }
+  };
+
+  const handleBomDuplicate = async () => {
+    if (!selectedBom || !getToken || bomActionBusy) return;
+    setBomActionMenuOpen(false);
+    setBomActionBusy(true);
+    try {
+      const created = await apiRequest<{
+        id: number;
+        code: string;
+        versionStatus: string;
+        isActive: boolean;
+      }>(`/api/boms/${selectedBom.id}/duplicate`, getToken, {
+        method: 'POST',
+      });
+      onImportComplete?.();
+      setBomNavContext(null);
+      setSelectedBomId(created.id);
+      setViewMode('form');
+      onToast?.('ok', t('bom.detail.duplicateSuccess', { code: created.code }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('bom.detail.actionError');
+      onToast?.('err', msg);
+    } finally {
+      setBomActionBusy(false);
+    }
+  };
+
+  const handleBomDeleteConfirm = async () => {
+    if (!selectedBom || !getToken || bomActionBusy) return;
+    setBomActionBusy(true);
+    setBomDeleteBlockedMsg(null);
+    try {
+      await apiRequest<{ ok: boolean; count: number }>('/api/boms/bulk-delete', getToken, {
+        method: 'POST',
+        body: JSON.stringify({ selectAll: false, bomIds: [selectedBom.id] }),
+      });
+      const deletedCode = selectedBom.code;
+      setBomDeleteConfirmOpen(false);
+      setSelectedBomId(null);
+      setBomNavContext(null);
+      setViewMode('list');
+      onImportComplete?.();
+      onToast?.('ok', t('bom.detail.deleteSuccess', { code: deletedCode }));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setBomDeleteBlockedMsg(err.message);
+      } else {
+        setBomDeleteBlockedMsg(
+          err instanceof Error ? err.message : t('bom.detail.actionError')
+        );
+      }
+    } finally {
+      setBomActionBusy(false);
+    }
+  };
 
   const filteredMos = data.manufacturingOrders.filter((mo) => {
     const prod = productMap.get(mo.productId)?.name || '';
@@ -1092,8 +1244,9 @@ export function OdooManufacturingView({
         activeCompanyIdsKey={bomCompanyIdsKey}
         getToken={getToken}
         onOpenNew={onOpenNewBom}
-        onOpenBom={(bomId) => {
+        onOpenBom={(bomId, navContext) => {
           setSelectedBomId(bomId);
+          setBomNavContext(navContext ?? null);
           setViewMode('form');
         }}
         onBulkReplaceBomComponent={onBulkReplaceBomComponent}
@@ -1314,6 +1467,7 @@ export function OdooManufacturingView({
         </>
       }
       toolbar={{
+        className: subMenu === 'bom' && viewMode === 'form' ? 'print:hidden' : undefined,
         selection:
           subMenu === 'operations' && viewMode === 'list'
             ? {
@@ -1377,6 +1531,7 @@ export function OdooManufacturingView({
                   setViewMode('list');
                   setSelectedMoId(null);
                   setSelectedBomId(null);
+                  setBomNavContext(null);
                 }}
                 className={`font-semibold truncate ${
                   viewMode === 'form'
@@ -1634,7 +1789,126 @@ export function OdooManufacturingView({
           />
         ) : undefined,
         rightContent: (
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 flex-wrap justify-end">
+            {subMenu === 'bom' && viewMode === 'form' && selectedBom && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{t('bom.detail.print')}</span>
+                </button>
+
+                {!isTradingCompany && canCreateMo && getToken && (
+                  <div ref={bomActionMenuRef} className="relative">
+                    <button
+                      type="button"
+                      disabled={bomActionBusy}
+                      aria-haspopup="menu"
+                      aria-expanded={bomActionMenuOpen}
+                      onClick={() => setBomActionMenuOpen((prev) => !prev)}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                    >
+                      {bomActionBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Settings className="w-3.5 h-3.5" />
+                      )}
+                      <span>{t('bom.detail.actionMenu')}</span>
+                      <ChevronDown className="w-3 h-3 text-slate-500" />
+                    </button>
+                    {bomActionMenuOpen && (
+                      <div
+                        role="menu"
+                        className="absolute right-0 top-full mt-1 w-44 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-xl py-1 z-40 text-xs"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() =>
+                            void handleBomArchiveToggle(bomIsArchived ? 'unarchive' : 'archive')
+                          }
+                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                        >
+                          {bomIsArchived ? (
+                            <ArchiveRestore className="w-3.5 h-3.5 text-slate-500" />
+                          ) : (
+                            <Archive className="w-3.5 h-3.5 text-slate-500" />
+                          )}
+                          <span>
+                            {bomIsArchived ? t('bom.detail.unarchive') : t('bom.detail.archive')}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void handleBomDuplicate()}
+                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                        >
+                          <Copy className="w-3.5 h-3.5 text-slate-500" />
+                          <span>{t('bom.detail.duplicate')}</span>
+                        </button>
+                        <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setBomActionMenuOpen(false);
+                            setBomDeleteBlockedMsg(null);
+                            setBomDeleteConfirmOpen(true);
+                          }}
+                          className="w-full text-left px-3 py-1.5 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-400 flex items-center gap-2"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{t('bom.detail.delete')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {showBomPager && bomNavContext && (
+                  <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                    <span className="font-mono tabular-nums whitespace-nowrap">
+                      {bomNavContext.offset + bomNavIndex + 1} / {bomNavContext.total}
+                    </span>
+                    <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800">
+                      <button
+                        type="button"
+                        disabled={bomNavIndex <= 0}
+                        onClick={() => {
+                          if (bomNavIndex > 0) {
+                            setSelectedBomId(bomNavContext.ids[bomNavIndex - 1]);
+                          }
+                        }}
+                        aria-label={t('bom.detail.prevRecord')}
+                        title={t('bom.detail.prevRecord')}
+                        className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bomNavIndex >= bomNavContext.ids.length - 1}
+                        onClick={() => {
+                          if (bomNavIndex < bomNavContext.ids.length - 1) {
+                            setSelectedBomId(bomNavContext.ids[bomNavIndex + 1]);
+                          }
+                        }}
+                        aria-label={t('bom.detail.nextRecord')}
+                        title={t('bom.detail.nextRecord')}
+                        className="p-1.5 border-l border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
             {viewMode === 'form' && (
               <button
                 type="button"
@@ -1642,6 +1916,7 @@ export function OdooManufacturingView({
                   setViewMode('list');
                   setSelectedMoId(null);
                   setSelectedBomId(null);
+                  setBomNavContext(null);
                 }}
                 className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md inline-flex items-center gap-1.5"
               >
@@ -2465,10 +2740,17 @@ export function OdooManufacturingView({
               </div>
             )}
 
+            {viewMode === 'form' && selectedBomId !== null && !selectedBom && (
+              <div className="bg-white border border-slate-200 rounded p-8 flex items-center justify-center gap-2 text-xs text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>{t('bom.detail.loadingCopy')}</span>
+              </div>
+            )}
+
             {viewMode === 'form' && selectedBom && (
               <div className="w-full min-w-0 space-y-3">
                 {!isTradingCompany && (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
                     <div className="flex items-center gap-2">
                       {onCreateBomVersion && (
                         <button
@@ -2497,7 +2779,7 @@ export function OdooManufacturingView({
                 )}
 
                 {bomVerOpen && onCreateBomVersion && (
-                  <div className="bg-white border border-[#017E84]/40 rounded p-4 space-y-3 text-xs">
+                  <div className="bg-white border border-[#017E84]/40 rounded p-4 space-y-3 text-xs print:hidden">
                     <div className="font-semibold text-slate-900">
                       {t('manufacturing.view.bomNewVerTitle', {
                         code: selectedBom.code,
@@ -2584,7 +2866,7 @@ export function OdooManufacturingView({
                   </div>
                 )}
 
-                <div className="bg-white border border-slate-300 rounded shadow-xs p-6 sm:p-8">
+                <div className="bg-white border border-slate-300 rounded shadow-xs p-6 sm:p-8 print:border-0 print:shadow-none print:p-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs text-slate-500 font-medium">Bill of Materials</div>
@@ -2606,132 +2888,133 @@ export function OdooManufacturingView({
                     </span>
                   </div>
                   <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-3 text-xs">
-                    <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">{t('manufacturing.view.colProduct')}</span>
-                      <span className="col-span-2 text-[#017E84] font-medium">
-                        {productMap.get(selectedBom.productId)?.name}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">{t('manufacturing.view.bomColBatchBasis')}</span>
-                      <span className="col-span-2 font-mono tabular-nums">
-                        {formatQty(selectedBom.batchSize)}{' '}
-                        {productMap.get(selectedBom.productId)?.uom}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">{t('manufacturing.bom.ownerClient')}</span>
-                      <span className="col-span-2">
-                        {selectedBom.clientId
-                          ? partnerMap.get(selectedBom.clientId)?.name
-                          : t('manufacturing.bom.generalFormula')}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">{t('manufacturing.view.bomDosageAndBpom')}</span>
-                      <span className="col-span-2">
-                        {selectedBom.dosageForm} · {selectedBom.bpomStatus}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
-                      <span className="font-semibold text-slate-700">{t('manufacturing.view.bomConsumptionCtrl')}</span>
-                      <div className="col-span-2 flex items-center gap-2">
-                        {onUpdateBomConsumption ? (
-                          <select
-                            aria-label={t('manufacturing.view.bomConsumptionAria')}
-                            value={
-                              selectedBom.consumption === 'warning' ||
-                              selectedBom.consumption === 'strict'
-                                ? selectedBom.consumption
-                                : 'flexible'
+                    {/* Left column: Product, Quantity (Batch Basis), Reference, Company */}
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                        <span className="font-semibold text-slate-700">{t('manufacturing.view.colProduct')}</span>
+                        <span className="col-span-2 text-[#017E84] font-medium">
+                          {productMap.get(selectedBom.productId)?.sku ? (
+                            <span className="font-mono text-slate-500 mr-1">
+                              [{productMap.get(selectedBom.productId)?.sku}]
+                            </span>
+                          ) : null}
+                          {productMap.get(selectedBom.productId)?.name}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                        <span className="font-semibold text-slate-700">{t('manufacturing.view.bomColBatchBasis')}</span>
+                        <span className="col-span-2 font-mono tabular-nums">
+                          {formatQty(selectedBom.batchSize)}{' '}
+                          {productMap.get(selectedBom.productId)?.uom}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                        <span className="font-semibold text-slate-700">{t('bom.detail.reference')}</span>
+                        <span className="col-span-2 font-mono font-medium text-slate-900">
+                          {selectedBom.code}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                        <span className="font-semibold text-slate-700">{t('bom.detail.company')}</span>
+                        <span className="col-span-2 text-slate-800">
+                          {(() => {
+                            const comp = selectedBom.companyId
+                              ? companyMap.get(selectedBom.companyId)
+                              : undefined;
+                            if (comp) return comp.shortName || comp.legalName || comp.code;
+                            if (selectedBom.isShared || !selectedBom.companyId) {
+                              return t('boms.browser.companyShared');
                             }
-                            disabled={busyId === `bom-cons-${selectedBom.id}`}
-                            onChange={(e) =>
-                              onUpdateBomConsumption(
-                                selectedBom.id,
-                                e.target.value as 'flexible' | 'warning' | 'strict'
-                              )
-                            }
-                            className="px-2 py-1 border border-slate-300 rounded bg-white text-xs font-medium text-slate-800 disabled:opacity-60"
-                          >
-                            <option value="flexible">{t('manufacturing.view.bomConsFlexible')}</option>
-                            <option value="warning">{t('manufacturing.view.bomConsWarning')}</option>
-                            <option value="strict">{t('manufacturing.view.bomConsStrict')}</option>
-                          </select>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 font-medium capitalize">
-                            {selectedBom.consumption || 'flexible'}
-                          </span>
-                        )}
+                            return '-';
+                          })()}
+                        </span>
                       </div>
                     </div>
-                    <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
-                      <span className="font-semibold text-slate-700">{t('manufacturing.view.bomTypeLabel')}</span>
-                      <div className="col-span-2 flex flex-wrap items-center gap-2">
-                        {onUpdateBomType && !isTradingCompany ? (
-                          <>
-                            <select
-                              aria-label={t('manufacturing.view.bomTypeLabel')}
-                              value={
-                                selectedBom.bomType === 'kit' ||
-                                selectedBom.bomType === 'subcontract'
-                                  ? selectedBom.bomType
-                                  : 'manufacture'
-                              }
-                              disabled={busyId === `bom-type-${selectedBom.id}`}
-                              onChange={(e) =>
-                                onUpdateBomType(selectedBom.id, {
-                                  bomType: e.target.value as 'manufacture' | 'kit' | 'subcontract',
-                                  subcontractVendorId: selectedBom.subcontractVendorId ?? null,
-                                })
-                              }
-                              className="px-2 py-1 border border-slate-300 rounded bg-white text-xs font-medium text-slate-800"
-                            >
-                              <option value="manufacture">Manufacture</option>
-                              <option value="kit">Kit (Phantom)</option>
-                              <option value="subcontract">Subcontract</option>
-                            </select>
-                            {selectedBom.bomType === 'subcontract' && (
-                              <div className="min-w-[200px]">
-                                <OdooMany2One<LookupPartnerItem>
-                                  entity="partners"
-                                  source="manufacturing"
-                                  value={selectedBom.subcontractVendorId || null}
-                                  selectedLabel={
-                                    selectedBom.subcontractVendorId
-                                      ? data.partners.find(
-                                          (p) => p.id === selectedBom.subcontractVendorId
-                                        )?.name || ''
-                                      : ''
-                                  }
-                                  disabled={busyId === `bom-type-${selectedBom.id}`}
-                                  allowClear
-                                  extraParams={MFG_SUPPLIER_PARAMS}
-                                  placeholder={t('manufacturing.view.bomSelectVendor')}
-                                  onChange={(id) =>
-                                    onUpdateBomType(selectedBom.id, {
-                                      bomType: 'subcontract',
-                                      subcontractVendorId: id ?? null,
-                                    })
-                                  }
-                                  getLabel={(p) => p.name}
-                                  getSublabel={(p) => p.city || p.partnerType}
-                                  inputClassName="w-full px-2 py-1 border border-slate-300 rounded bg-white text-xs text-slate-800"
-                                />
-                              </div>
-                            )}
-                          </>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 font-medium capitalize">
-                            {selectedBom.bomType || 'manufacture'}
-                          </span>
-                        )}
+
+                    {/* Right column: BoM Type, Client Owner, Dosage Form & BPOM */}
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
+                        <span className="font-semibold text-slate-700">{t('manufacturing.view.bomTypeLabel')}</span>
+                        <div className="col-span-2 flex flex-wrap items-center gap-2">
+                          {onUpdateBomType && !isTradingCompany ? (
+                            <>
+                              <select
+                                aria-label={t('manufacturing.view.bomTypeLabel')}
+                                value={
+                                  selectedBom.bomType === 'kit' ||
+                                  selectedBom.bomType === 'subcontract'
+                                    ? selectedBom.bomType
+                                    : 'manufacture'
+                                }
+                                disabled={busyId === `bom-type-${selectedBom.id}`}
+                                onChange={(e) =>
+                                  onUpdateBomType(selectedBom.id, {
+                                    bomType: e.target.value as 'manufacture' | 'kit' | 'subcontract',
+                                    subcontractVendorId: selectedBom.subcontractVendorId ?? null,
+                                  })
+                                }
+                                className="px-2 py-1 border border-slate-300 rounded bg-white text-xs font-medium text-slate-800 print:border-0 print:px-0 print:appearance-none"
+                              >
+                                <option value="manufacture">Manufacture</option>
+                                <option value="kit">Kit (Phantom)</option>
+                                <option value="subcontract">Subcontract</option>
+                              </select>
+                              {selectedBom.bomType === 'subcontract' && (
+                                <div className="min-w-[200px] print:hidden">
+                                  <OdooMany2One<LookupPartnerItem>
+                                    entity="partners"
+                                    source="manufacturing"
+                                    value={selectedBom.subcontractVendorId || null}
+                                    selectedLabel={
+                                      selectedBom.subcontractVendorId
+                                        ? data.partners.find(
+                                            (p) => p.id === selectedBom.subcontractVendorId
+                                          )?.name || ''
+                                        : ''
+                                    }
+                                    disabled={busyId === `bom-type-${selectedBom.id}`}
+                                    allowClear
+                                    extraParams={MFG_SUPPLIER_PARAMS}
+                                    placeholder={t('manufacturing.view.bomSelectVendor')}
+                                    onChange={(id) =>
+                                      onUpdateBomType(selectedBom.id, {
+                                        bomType: 'subcontract',
+                                        subcontractVendorId: id ?? null,
+                                      })
+                                    }
+                                    getLabel={(p) => p.name}
+                                    getSublabel={(p) => p.city || p.partnerType}
+                                    inputClassName="w-full px-2 py-1 border border-slate-300 rounded bg-white text-xs text-slate-800"
+                                  />
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 font-medium capitalize">
+                              {selectedBom.bomType || 'manufacture'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                        <span className="font-semibold text-slate-700">{t('manufacturing.bom.ownerClient')}</span>
+                        <span className="col-span-2">
+                          {selectedBom.clientId
+                            ? partnerMap.get(selectedBom.clientId)?.name
+                            : t('manufacturing.bom.generalFormula')}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                        <span className="font-semibold text-slate-700">{t('manufacturing.view.bomDosageAndBpom')}</span>
+                        <span className="col-span-2">
+                          {selectedBom.dosageForm} · {selectedBom.bpomStatus}
+                        </span>
                       </div>
                     </div>
                   </div>
 
                   {selectedBom.bomType === 'subcontract' && !isTradingCompany && (
-                    <div className="mt-5 p-4 rounded border border-indigo-200 bg-indigo-50/50 space-y-3 text-xs">
+                    <div className="mt-5 p-4 rounded border border-indigo-200 bg-indigo-50/50 space-y-3 text-xs print:hidden">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <div className="font-semibold text-indigo-900">
@@ -2846,8 +3129,48 @@ export function OdooManufacturingView({
                     </div>
                   )}
 
-                  <div className="mt-8">
-                    <div className="border-b border-slate-200 pb-2 text-xs font-semibold text-[#714B67]">
+                  {/* Odoo-style BoM Notebook Tabs */}
+                  <div
+                    role="tablist"
+                    aria-label={t('bom.detail.tabsAria')}
+                    className="mt-8 border-b border-slate-200 flex items-center gap-1 overflow-x-auto print:hidden"
+                  >
+                    {(
+                      [
+                        { key: 'components', label: t('bom.detail.tabComponents') },
+                        { key: 'operations', label: t('bom.detail.tabOperations') },
+                        { key: 'byproducts', label: t('bom.detail.tabByproducts') },
+                        { key: 'miscellaneous', label: t('bom.detail.tabMiscellaneous') },
+                      ] as const
+                    ).map((tab) => {
+                      const active = bomDetailTab === tab.key;
+                      return (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => handleSelectBomDetailTab(tab.key)}
+                          className={`px-4 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap -mb-px ${
+                            active
+                              ? 'border-[#714B67] text-[#714B67] bg-white'
+                              : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Tab: Components */}
+                  <div
+                    role="tabpanel"
+                    className={
+                      bomDetailTab === 'components' ? 'mt-5 block print:block' : 'mt-5 hidden print:block'
+                    }
+                  >
+                    <div className="hidden print:block border-b border-slate-200 pb-2 text-xs font-semibold text-[#714B67]">
                       {t('manufacturing.view.bomCompSectionTitle')}
                     </div>
                     <table className="w-full text-left border-collapse text-xs mt-3">
@@ -2949,8 +3272,13 @@ export function OdooManufacturingView({
                     </table>
                   </div>
 
-                  {/* Operasi Routing (Workcenter & Durasi Ekspektasi) */}
-                  <div className="mt-8">
+                  {/* Tab: Operations (Workcenter & Durasi Ekspektasi) */}
+                  <div
+                    role="tabpanel"
+                    className={
+                      bomDetailTab === 'operations' ? 'mt-5 block print:block' : 'mt-5 hidden print:block'
+                    }
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                       <div>
                         <div className="text-xs font-semibold text-[#714B67]">
@@ -2961,7 +3289,7 @@ export function OdooManufacturingView({
                         </div>
                       </div>
                       {!isTradingCompany && onSaveBomOperations && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 print:hidden">
                           {!bomRoutingEditing ? (
                             <>
                               {(data.bomOperations || []).filter((o) => o.bomId === selectedBom.id)
@@ -3286,8 +3614,13 @@ export function OdooManufacturingView({
                     )}
                   </div>
 
-                  {/* Produk Sampingan (Byproducts) */}
-                  <div className="mt-8">
+                  {/* Tab: By-products (Produk Sampingan) */}
+                  <div
+                    role="tabpanel"
+                    className={
+                      bomDetailTab === 'byproducts' ? 'mt-5 block print:block' : 'mt-5 hidden print:block'
+                    }
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                       <div>
                         <div className="text-xs font-semibold text-[#714B67]">
@@ -3298,7 +3631,7 @@ export function OdooManufacturingView({
                         </div>
                       </div>
                       {!isTradingCompany && onSaveBomByproducts && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 print:hidden">
                           {!bpEditing ? (
                             <button
                               type="button"
@@ -3529,54 +3862,198 @@ export function OdooManufacturingView({
                     )}
                   </div>
 
-                  {/* Log Perubahan BoM */}
-                  <div className="mt-8">
-                    <div className="border-b border-slate-200 pb-2 text-xs font-semibold text-[#714B67]">
-                      {t('manufacturing.view.bomLogTitle')}
+                  {/* Tab: Miscellaneous */}
+                  <div
+                    role="tabpanel"
+                    className={
+                      bomDetailTab === 'miscellaneous' ? 'mt-5 space-y-8 block print:hidden' : 'mt-5 hidden print:hidden'
+                    }
+                  >
+                    <div>
+                      <div className="border-b border-slate-200 pb-2 text-xs font-semibold text-[#714B67]">
+                        {t('manufacturing.view.bomConsumptionCtrl')}
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-label={t('manufacturing.view.bomConsumptionAria')}
+                        className="mt-4 space-y-2.5 max-w-xl"
+                      >
+                        {(
+                          [
+                            {
+                              value: 'flexible' as const,
+                              label: t('bom.detail.consAllowed'),
+                              hint: t('bom.detail.consAllowedHint'),
+                            },
+                            {
+                              value: 'warning' as const,
+                              label: t('bom.detail.consWarning'),
+                              hint: t('bom.detail.consWarningHint'),
+                            },
+                            {
+                              value: 'strict' as const,
+                              label: t('bom.detail.consBlocked'),
+                              hint: t('bom.detail.consBlockedHint'),
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const currentMode =
+                            selectedBom.consumption === 'warning' ||
+                            selectedBom.consumption === 'strict'
+                              ? selectedBom.consumption
+                              : 'flexible';
+                          const checked = currentMode === opt.value;
+                          const disabled =
+                            !onUpdateBomConsumption ||
+                            isTradingCompany ||
+                            busyId === `bom-cons-${selectedBom.id}`;
+                          return (
+                            <label
+                              key={opt.value}
+                              className={`flex items-start gap-2.5 p-3 rounded border text-xs transition-colors ${
+                                checked
+                                  ? 'border-[#714B67]/50 bg-[#714B67]/5 text-slate-900'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                              } ${disabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
+                            >
+                              <input
+                                type="radio"
+                                name={`bom-consumption-${selectedBom.id}`}
+                                value={opt.value}
+                                checked={checked}
+                                disabled={disabled}
+                                onChange={() => {
+                                  if (onUpdateBomConsumption) {
+                                    onUpdateBomConsumption(selectedBom.id, opt.value);
+                                  }
+                                }}
+                                className="mt-0.5 accent-[#714B67]"
+                              />
+                              <span className="space-y-0.5">
+                                <span className="block font-semibold">{opt.label}</span>
+                                <span className="block text-[11px] text-slate-500">
+                                  {opt.hint}
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <table className="w-full text-left border-collapse text-xs mt-3">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 font-semibold">
-                          <th className="py-2 pr-3">{t('manufacturing.view.bomLogTime')}</th>
-                          <th className="py-2 px-3">{t('manufacturing.view.bomLogUser')}</th>
-                          <th className="py-2 px-3">{t('manufacturing.view.bomLogField')}</th>
-                          <th className="py-2 px-3">{t('manufacturing.view.bomLogOld')}</th>
-                          <th className="py-2 pl-3">{t('manufacturing.view.bomLogNew')}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {(data.bomChangeLogs || [])
-                          .filter((lg) => lg.bomId === selectedBom.id)
-                          .slice(0, 20)
-                          .map((lg) => (
-                            <tr key={lg.id}>
-                              <td className="py-2 pr-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
-                                {lg.changedAt ? formatDate(lg.changedAt) : '—'}
-                              </td>
-                              <td className="py-2 px-3 text-slate-800">
-                                {lg.changedByName || `User #${lg.changedByUserId ?? lg.userId}`}
-                              </td>
-                              <td className="py-2 px-3 font-mono text-[11px] text-indigo-700">
-                                {lg.fieldName}
-                              </td>
-                              <td className="py-2 px-3 text-slate-500">{lg.oldValue || '—'}</td>
-                              <td className="py-2 pl-3 font-medium text-slate-900">
-                                {lg.newValue || lg.summary || '—'}
+
+                    {/* Log Perubahan BoM */}
+                    <div>
+                      <div className="border-b border-slate-200 pb-2 text-xs font-semibold text-[#714B67]">
+                        {t('manufacturing.view.bomLogTitle')}
+                      </div>
+                      <table className="w-full text-left border-collapse text-xs mt-3">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 font-semibold">
+                            <th className="py-2 pr-3">{t('manufacturing.view.bomLogTime')}</th>
+                            <th className="py-2 px-3">{t('manufacturing.view.bomLogUser')}</th>
+                            <th className="py-2 px-3">{t('manufacturing.view.bomLogField')}</th>
+                            <th className="py-2 px-3">{t('manufacturing.view.bomLogOld')}</th>
+                            <th className="py-2 pl-3">{t('manufacturing.view.bomLogNew')}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {(data.bomChangeLogs || [])
+                            .filter((lg) => lg.bomId === selectedBom.id)
+                            .slice(0, 20)
+                            .map((lg) => (
+                              <tr key={lg.id}>
+                                <td className="py-2 pr-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                                  {lg.changedAt ? formatDate(lg.changedAt) : '—'}
+                                </td>
+                                <td className="py-2 px-3 text-slate-800">
+                                  {lg.changedByName || `User #${lg.changedByUserId ?? lg.userId}`}
+                                </td>
+                                <td className="py-2 px-3 font-mono text-[11px] text-indigo-700">
+                                  {lg.fieldName}
+                                </td>
+                                <td className="py-2 px-3 text-slate-500">{lg.oldValue || '—'}</td>
+                                <td className="py-2 pl-3 font-medium text-slate-900">
+                                  {lg.newValue || lg.summary || '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          {(data.bomChangeLogs || []).filter((lg) => lg.bomId === selectedBom.id)
+                            .length === 0 && (
+                            <tr>
+                              <td colSpan={5} className="py-3 text-center text-slate-400">
+                                {t('manufacturing.view.bomLogEmpty')}
                               </td>
                             </tr>
-                          ))}
-                        {(data.bomChangeLogs || []).filter((lg) => lg.bomId === selectedBom.id)
-                          .length === 0 && (
-                          <tr>
-                            <td colSpan={5} className="py-3 text-center text-slate-400">
-                              {t('manufacturing.view.bomLogEmpty')}
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
+
+                {bomDeleteConfirmOpen && (
+                  <div
+                    className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 print:hidden"
+                    onClick={() => {
+                      if (!bomActionBusy) setBomDeleteConfirmOpen(false);
+                    }}
+                  >
+                    <div
+                      className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xl overflow-hidden"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <h2 className="text-sm font-semibold">
+                            {t('bom.detail.deleteModalTitle')}
+                          </h2>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={bomActionBusy}
+                          onClick={() => setBomDeleteConfirmOpen(false)}
+                          className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                          aria-label={t('common.cancel')}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="px-5 py-4 space-y-3 text-xs text-slate-700 dark:text-slate-200">
+                        <p className="leading-relaxed">
+                          {t('bom.detail.deleteConfirm', { code: selectedBom.code })}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                          {t('boms.browser.deleteGuardHint')}
+                        </p>
+                        {bomDeleteBlockedMsg && (
+                          <div className="p-3 rounded border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 leading-relaxed">
+                            {bomDeleteBlockedMsg}
+                          </div>
+                        )}
+                      </div>
+                      <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={bomActionBusy}
+                          onClick={() => setBomDeleteConfirmOpen(false)}
+                          className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded disabled:opacity-50"
+                        >
+                          {t('common.cancel')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={bomActionBusy}
+                          onClick={() => void handleBomDeleteConfirm()}
+                          className="px-3.5 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          {bomActionBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{t('boms.browser.deleteConfirmBtn')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </>

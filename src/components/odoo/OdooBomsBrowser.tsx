@@ -111,7 +111,10 @@ export interface OdooBomsBrowserProps {
   refreshKey?: number;
   getToken?: () => Promise<string | null>;
   onOpenNew: () => void;
-  onOpenBom: (bomId: number) => void;
+  onOpenBom: (
+    bomId: number,
+    navContext?: { ids: number[]; offset: number; total: number }
+  ) => void;
   onBulkReplaceBomComponent?: (payload: {
     fromComponentId: number;
     toComponentId: number;
@@ -699,7 +702,13 @@ export function OdooBomsBrowser({
     return (
       <tr
         key={b.id}
-        onClick={() => onOpenBom(b.id)}
+        onClick={() =>
+          onOpenBom(b.id, {
+            ids: items.map((x) => x.id),
+            offset,
+            total,
+          })
+        }
         className={`cursor-pointer transition-colors ${
           selected ? SELECTED_ROW_CLASS : ODOO_LIST_ROW_HOVER_CLASS
         } ${isArchived ? 'opacity-65' : ''}`}
@@ -760,7 +769,13 @@ export function OdooBomsBrowser({
       <button
         key={b.id}
         type="button"
-        onClick={() => onOpenBom(b.id)}
+        onClick={() =>
+          onOpenBom(b.id, {
+            ids: items.map((x) => x.id),
+            offset,
+            total,
+          })
+        }
         className={`group text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-[#017E84]/60 dark:hover:border-teal-500/60 hover:shadow-sm rounded-md p-3 flex items-start gap-3 transition-all min-w-0 ${
           isArchived ? 'opacity-65' : ''
         }`}
