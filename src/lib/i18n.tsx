@@ -9174,6 +9174,7 @@ export const ERP_I18N: I18nDictionary = {
   'import.bom.col.code': { id: 'Kode BoM', en: 'BoM Code' },
   'import.bom.col.finishedGood': { id: 'Produk Jadi', en: 'Finished Good' },
   'import.bom.col.components': { id: 'Komponen', en: 'Components' },
+  'import.bom.dosageFormSummary': { id: 'Ringkasan bentuk sediaan: {summary}', en: 'Dosage form summary: {summary}' },
   'manufacturing.bom.importBtn': { id: 'Impor BoM', en: 'Import BoM' },
   'repair.notice.beforeRepairBlocked': { id: 'Metode tagih "Sebelum Perbaikan": konfirmasi diblokir hingga Quotation dikonfirmasi atau Invoice non-batal dibuat.', en: 'Before Repair invoicing: confirmation is blocked until a confirmed Quotation or non-cancelled Invoice exists.' },
   'repair.toast.action_set_to_quotation': { id: 'Repair Order dikembalikan ke Quotation.', en: 'Repair Order reset to Quotation.' },

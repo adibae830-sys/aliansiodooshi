@@ -144,7 +144,17 @@ export function OdooImportDialog({
   const [batchCode, setBatchCode] = useState<string | null>(null);
   const [previewRows, setPreviewRows] = useState<ImportPreviewRow[]>([]);
   const [previewIssues, setPreviewIssues] = useState<ImportIssue[]>([]);
-  const [previewSummary, setPreviewSummary] = useState({
+  const [previewSummary, setPreviewSummary] = useState<{
+    total: number;
+    willInsert: number;
+    willUpdate: number;
+    willSkip: number;
+    failed: number;
+    skuFallbackCount: number;
+    roundedCostCount: number;
+    largeRoundingCount: number;
+    dosageFormCounts?: Record<string, number>;
+  }>({
     total: 0,
     willInsert: 0,
     willUpdate: 0,
@@ -153,6 +163,7 @@ export function OdooImportDialog({
     skuFallbackCount: 0,
     roundedCostCount: 0,
     largeRoundingCount: 0,
+    dosageFormCounts: {},
   });
   const [filterOnlyErrors, setFilterOnlyErrors] = useState(false);
   const [previewPage, setPreviewPage] = useState(1);
@@ -187,6 +198,7 @@ export function OdooImportDialog({
       skuFallbackCount: 0,
       roundedCostCount: 0,
       largeRoundingCount: 0,
+      dosageFormCounts: {},
     });
     setFilterOnlyErrors(false);
     setPreviewPage(1);
@@ -279,6 +291,7 @@ export function OdooImportDialog({
       let skuFallbackCount = 0;
       let roundedCostCount = 0;
       let largeRoundingCount = 0;
+      const dosageFormCounts: Record<string, number> = {};
 
       try {
         const totalChunks = Math.ceil(rowsToPreview.length / CHUNK_SIZE);
@@ -322,6 +335,12 @@ export function OdooImportDialog({
           skuFallbackCount += res.summary.skuFallbackCount;
           roundedCostCount += res.summary.roundedCostCount || 0;
           largeRoundingCount += res.summary.largeRoundingCount || 0;
+          if (res.summary.dosageFormCounts) {
+            for (const [k, v] of Object.entries(res.summary.dosageFormCounts)) {
+              const count = Number(v || 0);
+              if (count > 0) dosageFormCounts[k] = (dosageFormCounts[k] || 0) + count;
+            }
+          }
           allRows.push(...res.rows);
           allIssues.push(...res.issues);
         }
@@ -339,6 +358,7 @@ export function OdooImportDialog({
           skuFallbackCount,
           roundedCostCount,
           largeRoundingCount,
+          dosageFormCounts,
         });
         setPreviewPage(1);
       } catch (err) {
@@ -934,6 +954,18 @@ export function OdooImportDialog({
                       </div>
                     </div>
                   </div>
+
+                  {isBom &&
+                    previewSummary.dosageFormCounts &&
+                    Object.keys(previewSummary.dosageFormCounts).length > 0 && (
+                      <div className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 text-xs">
+                        {t('import.bom.dosageFormSummary', {
+                          summary: Object.entries(previewSummary.dosageFormCounts)
+                            .map(([form, count]) => `${form} ${count}`)
+                            .join(', '),
+                        })}
+                      </div>
+                    )}
 
                   {ignoredColumns.length > 0 && (
                     <div className="p-2.5 rounded border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 flex items-start gap-2">

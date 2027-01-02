@@ -116,6 +116,8 @@ export const BOM_TEMPLATE_HEADERS = [
   'product_qty',
   'product_uom_id',
   'type',
+  'dosage_form',
+  'bpom_status',
   'bom_line_ids/product_id',
   'bom_line_ids/product_qty',
   'bom_line_ids/product_uom_id',
@@ -610,6 +612,8 @@ const BOM_HEADER_ALIASES = {
   qty: ['product_qty', 'quantity', 'qty', 'batch_size'],
   uom: ['product_uom_id', 'unit_of_measure', 'uom', 'uom_id'],
   type: ['type', 'bom_type'],
+  dosage_form: ['dosage_form', 'dosage form', 'bentuk_sediaan', 'bentuk sediaan'],
+  bpom_status: ['bpom_status', 'bpom status', 'status_bpom', 'status bpom'],
   line_product_ref: [
     'bom_line_ids/product_id',
     'components/component',
@@ -1355,6 +1359,8 @@ export interface RawGroupedBomInput {
   qty: string;
   uom: string;
   type: string;
+  dosageForm?: string;
+  bpomStatus?: string;
   lines: RawBomLineInput[];
   orphanContinuation?: boolean;
 }
@@ -1376,9 +1382,45 @@ export interface NormalizedBomImportRow {
   uom: string;
   bomType: 'manufacture' | 'kit';
   dosageForm: BomDosageFormOption;
+  dosageFormFromFile: boolean;
   bpomStatus: BomBpomStatusOption;
+  bpomStatusFromFile: boolean;
   lines: NormalizedBomLineImport[];
   isShared: boolean;
+}
+
+export function normalizeBomOption<T extends string>(
+  raw: string,
+  allowed: readonly T[]
+): T | null {
+  const collapsed = raw.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!collapsed) return null;
+  for (const option of allowed) {
+    if (option.toLowerCase() === collapsed) {
+      return option;
+    }
+  }
+  return null;
+}
+
+export function summarizeBomDosageForms(dosageForms: string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const raw of dosageForms) {
+    const label = raw.trim();
+    if (!label) continue;
+    counts[label] = (counts[label] || 0) + 1;
+  }
+  const ordered: Record<string, number> = {};
+  for (const opt of BOM_DOSAGE_FORM_OPTIONS) {
+    if (counts[opt]) {
+      ordered[opt] = counts[opt];
+      delete counts[opt];
+    }
+  }
+  for (const key of Object.keys(counts).sort((a, b) => a.localeCompare(b))) {
+    ordered[key] = counts[key];
+  }
+  return ordered;
 }
 
 const BRACKET_SKU_RE = /^\[([^\]]+)\]/;
@@ -1416,6 +1458,8 @@ export function groupRawBomRows(
     const qty = cleanCellString(getField(row, BOM_HEADER_ALIASES.qty));
     const uom = cleanCellString(getField(row, BOM_HEADER_ALIASES.uom));
     const type = cleanCellString(getField(row, BOM_HEADER_ALIASES.type));
+    const dosageForm = cleanCellString(getField(row, BOM_HEADER_ALIASES.dosage_form));
+    const bpomStatus = cleanCellString(getField(row, BOM_HEADER_ALIASES.bpom_status));
 
     const componentRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_product_ref));
     const lineQty = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_qty));
@@ -1436,6 +1480,8 @@ export function groupRawBomRows(
         qty,
         uom,
         type,
+        dosageForm: dosageForm || undefined,
+        bpomStatus: bpomStatus || undefined,
         lines: [],
       };
       if (hasLine) {
@@ -1576,28 +1622,62 @@ export function validateBomImportObject(
     );
   }
 
-  const requestedDosage = cleanCellString(options?.dosageForm) || BOM_DEFAULT_DOSAGE_FORM;
-  const dosageForm = (BOM_DOSAGE_FORM_OPTIONS as readonly string[]).includes(requestedDosage)
-    ? (requestedDosage as BomDosageFormOption)
-    : null;
-  if (!dosageForm) {
-    pushIssue(
-      'dosage_form',
-      'INVALID_ENUM',
-      `Bentuk sediaan "${requestedDosage}" tidak valid.`
-    );
+  const rawDosageFromFile = cleanCellString(raw?.dosageForm);
+  const dosageFormFromFile = Boolean(rawDosageFromFile);
+  let dosageForm: BomDosageFormOption | null = null;
+  if (dosageFormFromFile) {
+    const fc = checkTextFormulaInjection(rawDosageFromFile);
+    if (!fc.ok) {
+      pushIssue('dosage_form', 'FORMULA_INJECTION', fc.reason);
+    } else {
+      dosageForm = normalizeBomOption(rawDosageFromFile, BOM_DOSAGE_FORM_OPTIONS);
+      if (!dosageForm) {
+        pushIssue(
+          'dosage_form',
+          'INVALID_ENUM',
+          `Bentuk sediaan "${rawDosageFromFile}" tidak valid (pilihan yang sah: ${BOM_DOSAGE_FORM_OPTIONS.join(', ')}).`
+        );
+      }
+    }
+  } else {
+    const requestedDosage = cleanCellString(options?.dosageForm) || BOM_DEFAULT_DOSAGE_FORM;
+    dosageForm = normalizeBomOption(requestedDosage, BOM_DOSAGE_FORM_OPTIONS);
+    if (!dosageForm) {
+      pushIssue(
+        'dosage_form',
+        'INVALID_ENUM',
+        `Bentuk sediaan "${requestedDosage}" tidak valid (pilihan yang sah: ${BOM_DOSAGE_FORM_OPTIONS.join(', ')}).`
+      );
+    }
   }
 
-  const requestedBpom = cleanCellString(options?.bpomStatus) || BOM_DEFAULT_BPOM_STATUS;
-  const bpomStatus = (BOM_BPOM_STATUS_OPTIONS as readonly string[]).includes(requestedBpom)
-    ? (requestedBpom as BomBpomStatusOption)
-    : null;
-  if (!bpomStatus) {
-    pushIssue(
-      'bpom_status',
-      'INVALID_ENUM',
-      `Status BPOM "${requestedBpom}" tidak valid.`
-    );
+  const rawBpomFromFile = cleanCellString(raw?.bpomStatus);
+  const bpomStatusFromFile = Boolean(rawBpomFromFile);
+  let bpomStatus: BomBpomStatusOption | null = null;
+  if (bpomStatusFromFile) {
+    const fc = checkTextFormulaInjection(rawBpomFromFile);
+    if (!fc.ok) {
+      pushIssue('bpom_status', 'FORMULA_INJECTION', fc.reason);
+    } else {
+      bpomStatus = normalizeBomOption(rawBpomFromFile, BOM_BPOM_STATUS_OPTIONS);
+      if (!bpomStatus) {
+        pushIssue(
+          'bpom_status',
+          'INVALID_ENUM',
+          `Status BPOM "${rawBpomFromFile}" tidak valid (pilihan yang sah: ${BOM_BPOM_STATUS_OPTIONS.join(', ')}).`
+        );
+      }
+    }
+  } else {
+    const requestedBpom = cleanCellString(options?.bpomStatus) || BOM_DEFAULT_BPOM_STATUS;
+    bpomStatus = normalizeBomOption(requestedBpom, BOM_BPOM_STATUS_OPTIONS);
+    if (!bpomStatus) {
+      pushIssue(
+        'bpom_status',
+        'INVALID_ENUM',
+        `Status BPOM "${requestedBpom}" tidak valid (pilihan yang sah: ${BOM_BPOM_STATUS_OPTIONS.join(', ')}).`
+      );
+    }
   }
 
   const rawLines = Array.isArray(raw?.lines) ? raw.lines : [];
@@ -1731,7 +1811,9 @@ export function validateBomImportObject(
       uom,
       bomType,
       dosageForm,
+      dosageFormFromFile,
       bpomStatus,
+      bpomStatusFromFile,
       lines: normalizedLines,
       isShared: Boolean(options?.shareToAllCompanies),
     },
@@ -1788,6 +1870,8 @@ export function buildCsvTemplateString(entity: ImportEntityType): string {
       '10.0',
       'Pcs',
       'Manufacture this product',
+      '',
+      '',
       '"[CONTOH-BB-001] Ekstrak Kunyit Fiktif"',
       '500.0',
       'g',
@@ -1798,11 +1882,15 @@ export function buildCsvTemplateString(entity: ImportEntityType): string {
       '',
       '',
       '',
+      '',
+      '',
       '"[CONTOH-BK-001] Botol HDPE 100ml Fiktif"',
       '10.0',
       'Pcs',
     ].join(',');
     const row3 = [
+      '',
+      '',
       '',
       '',
       '',

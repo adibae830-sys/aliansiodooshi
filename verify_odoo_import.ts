@@ -24,11 +24,13 @@ import {
   getProductSkuLookupScope,
   groupRawBomRows,
   isSharedProductRecord,
+  normalizeBomOption,
   normalizeImportProductCategory,
   normalizeImportUom,
   normalizedUomMatchesProduct,
   parseCsvText,
   parseImportNumber,
+  summarizeBomDosageForms,
   validateBomImportObject,
   validateForeignCurrencyRejected,
   validateImportLotNumber,
@@ -1124,6 +1126,106 @@ async function main() {
   assert.ok(mfgView.includes("t('manufacturing.bom.importBtn')"));
   console.log('PASS: Step 3 static checks (migration 034, bootstrap, vercel.json, no createBom, UoM/inactive/MO guards, UI wired)');
 
+  // 18. Step 3B BoM optional per-BoM dosage_form & bpom_status
+  // 18a. Original Odoo export without optional columns stays clean (zero ignored cols, *FromFile = false)
+  const odooOrigRes = parseCsvText(fourBomCsv);
+  assert.deepEqual(findIgnoredImportHeaders('boms', odooOrigRes.headers), []);
+  const odooOrigGrouped = groupRawBomRows(odooOrigRes.rows);
+  const odooOrigValid = validateBomImportObject(odooOrigGrouped[0], {
+    dosageForm: 'Sirup',
+    bpomStatus: 'Uji Stabilitas',
+  });
+  assert.equal(odooOrigValid.ok, true);
+  assert.equal(odooOrigValid.data?.dosageForm, 'Sirup');
+  assert.equal(odooOrigValid.data?.dosageFormFromFile, false);
+  assert.equal(odooOrigValid.data?.bpomStatus, 'Uji Stabilitas');
+  assert.equal(odooOrigValid.data?.bpomStatusFromFile, false);
+
+  // 18b. Filled columns override dialog dropdowns; aliases work; case-insensitive + extra whitespace
+  const optCsv = [
+    '"id","product_tmpl_id","product_qty","product_uom_id","type","Bentuk Sediaan","BPOM Status","bom_line_ids/product_id","bom_line_ids/product_qty","bom_line_ids/product_uom_id"',
+    '"ext_opt_1","[FG-O01] Serbuk A","10","Pcs","Manufacture this product","  serbuk   instan  ","  uji   stabilitas  ","[BB-O01] Bahan A","100","g"',
+    '"","","","","","SALAH DI BARIS KOMPONEN","TIDAK VALID","[BK-O01] Kemas A","10","Pcs"',
+    '"ext_opt_2","[FG-O02] Teh B","5","Pcs","Manufacture this product","","","[BB-O02] Bahan B","50","g"',
+    '"ext_opt_3","[FG-O03] Minyak C","2","Pcs","Manufacture this product","minyak balur","TERDAFTAR","[BB-O03] Bahan C","20","ml"',
+    '"ext_opt_4","[FG-O04] Invalid D","1","Pcs","Manufacture this product","Salep","Terdaftar","[BB-O04] Bahan D","10","g"',
+    '"ext_opt_5","[FG-O05] Invalid E","1","Pcs","Manufacture this product","Kapsul","Menunggu","[BB-O05] Bahan E","10","g"',
+  ].join('\n');
+  const parsedOpt = parseCsvText(optCsv);
+  assert.deepEqual(findIgnoredImportHeaders('boms', parsedOpt.headers), []);
+  const groupedOpt = groupRawBomRows(parsedOpt.rows);
+  assert.equal(groupedOpt.length, 5, 'Continuation row with stray dosage_form/bpom_status must NOT start a new BoM');
+  assert.equal(groupedOpt[0].lines.length, 2);
+
+  // Row 1: filled overrides dropdown (dropdown Kapsul / Draft R&D)
+  const opt1 = validateBomImportObject(groupedOpt[0], { dosageForm: 'Kapsul', bpomStatus: 'Draft R&D' });
+  assert.equal(opt1.ok, true);
+  assert.equal(opt1.data?.dosageForm, 'Serbuk Instan');
+  assert.equal(opt1.data?.dosageFormFromFile, true);
+  assert.equal(opt1.data?.bpomStatus, 'Uji Stabilitas');
+  assert.equal(opt1.data?.bpomStatusFromFile, true);
+
+  // Row 2: blank falls back to dropdown (Sirup / Terdaftar)
+  const opt2 = validateBomImportObject(groupedOpt[1], { dosageForm: 'Sirup', bpomStatus: 'Terdaftar' });
+  assert.equal(opt2.ok, true);
+  assert.equal(opt2.data?.dosageForm, 'Sirup');
+  assert.equal(opt2.data?.dosageFormFromFile, false);
+  assert.equal(opt2.data?.bpomStatus, 'Terdaftar');
+  assert.equal(opt2.data?.bpomStatusFromFile, false);
+
+  // Row 3: lowercase / uppercase canonicalized
+  const opt3 = validateBomImportObject(groupedOpt[2], { dosageForm: 'Kapsul', bpomStatus: 'Draft R&D' });
+  assert.equal(opt3.ok, true);
+  assert.equal(opt3.data?.dosageForm, 'Minyak Balur');
+  assert.equal(opt3.data?.bpomStatus, 'Terdaftar');
+
+  // Row 4: invalid dosage_form = ERROR listing valid options
+  const opt4 = validateBomImportObject(groupedOpt[3], { dosageForm: 'Kapsul', bpomStatus: 'Draft R&D' });
+  assert.equal(opt4.ok, false);
+  const dErr = opt4.issues.find((i) => i.field === 'dosage_form' && i.code === 'INVALID_ENUM');
+  assert.ok(dErr, 'Invalid dosage_form must return INVALID_ENUM error');
+  assert.ok(dErr!.message.includes('Kapsul') && dErr!.message.includes('Sirup') && dErr!.message.includes('Minyak Balur'));
+
+  // Row 5: invalid bpom_status = ERROR listing valid options
+  const opt5 = validateBomImportObject(groupedOpt[4], { dosageForm: 'Kapsul', bpomStatus: 'Draft R&D' });
+  assert.equal(opt5.ok, false);
+  const bErr = opt5.issues.find((i) => i.field === 'bpom_status' && i.code === 'INVALID_ENUM');
+  assert.ok(bErr, 'Invalid bpom_status must return INVALID_ENUM error');
+  assert.ok(bErr!.message.includes('Draft R&D') && bErr!.message.includes('Uji Stabilitas') && bErr!.message.includes('Terdaftar'));
+
+  // English alias "Dosage Form"
+  const enAliasCsv = [
+    '"id","product_tmpl_id","product_qty","product_uom_id","type","Dosage Form","bom_line_ids/product_id","bom_line_ids/product_qty","bom_line_ids/product_uom_id"',
+    '"ext_en_1","[FG-E01] Teh Celup","10","Pcs","Manufacture this product","teh celup","[BB-E01] Teh","100","g"',
+  ].join('\n');
+  const enGrouped = groupRawBomRows(parseCsvText(enAliasCsv).rows);
+  const enValid = validateBomImportObject(enGrouped[0], { dosageForm: 'Kapsul' });
+  assert.equal(enValid.ok, true);
+  assert.equal(enValid.data?.dosageForm, 'Teh Celup');
+  assert.equal(enValid.data?.dosageFormFromFile, true);
+  assert.equal(enValid.data?.bpomStatusFromFile, false);
+
+  // normalizeBomOption helper & summarizeBomDosageForms
+  assert.equal(normalizeBomOption('  KAPSUL  ', ['Kapsul', 'Sirup']), 'Kapsul');
+  assert.equal(normalizeBomOption('lainnya', ['Kapsul', 'Sirup']), null);
+  assert.deepEqual(
+    summarizeBomDosageForms(['Teh Celup', 'Kapsul', 'Sirup', 'Kapsul', 'Kapsul', 'Teh Celup']),
+    { Kapsul: 3, Sirup: 1, 'Teh Celup': 2 }
+  );
+
+  // Template includes dosage_form & bpom_status (blank) and round-trips cleanly
+  assert.ok(parsedBomTpl.headers.includes('dosage_form'));
+  assert.ok(parsedBomTpl.headers.includes('bpom_status'));
+  assert.equal(validBomTpl.data?.dosageFormFromFile, false);
+  assert.equal(validBomTpl.data?.bpomStatusFromFile, false);
+
+  // Static check: commit update preserves existing DB dosageForm/bpomStatus when *FromFile is false
+  assert.ok(importService.includes('dosageForm: bom.dosageFormFromFile ? bom.dosageForm : existing.dosageForm'));
+  assert.ok(importService.includes('bpomStatus: bom.bpomStatusFromFile ? bom.bpomStatus : existing.bpomStatus'));
+  assert.ok(importService.includes('dosageFormCounts: summarizeBomDosageForms(effectiveDosageForms)'));
+  assert.ok(dialog.includes("t('import.bom.dosageFormSummary'"));
+  console.log('PASS: Step 3B optional per-BoM dosage_form & bpom_status (aliases, priority, errors, whitespace, summary, template, update preserve)');
+
   console.log('[DB-SKIP]: previewProductsImport duplicate SKU vs live DB & empty external_id SKU fallback lookup require PostgreSQL.');
   console.log('[DB-SKIP]: previewProductsImport & commitProductsImportBatch rejecting SKU collision against shared product (company_id NULL, is_shared=true) even with allowSkuFallback=true require PostgreSQL.');
   console.log('[DB-SKIP]: previewProductsImport & commitProductsImportBatch with shareToAllCompanies=true rejecting SKU collision across all companies require PostgreSQL.');
@@ -1132,6 +1234,7 @@ async function main() {
   console.log('[DB-SKIP]: FK-guarded rollback when product is referenced by BoM/stock_lots/SO/PO requires PostgreSQL.');
   console.log('[DB-SKIP]: previewBomsImport & commitBomsImportBatch live SKU lookup (shared visible, inactive rejected), UoM mismatch vs ERP products.uom, and 2nd BoM same product draft status require PostgreSQL.');
   console.log('[DB-SKIP]: commitBomsImportBatch idempotent re-import replacing bom_lines & skipping BoM already referenced by manufacturing_orders require PostgreSQL.');
+  console.log('[DB-SKIP]: commitBomsImportBatch preserving existing DB dosage_form/bpom_status when optional columns are blank on update requires PostgreSQL.');
   console.log('[DB-SKIP]: rollbackImportBatch deleting imported boms/bom_lines & rejecting when referenced by MO/SO/Unbuild or newer overlapping batch require PostgreSQL.');
   console.log('ALL ODOO IMPORT CHECKS PASSED');
 }

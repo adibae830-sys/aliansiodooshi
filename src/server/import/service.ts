@@ -58,6 +58,7 @@ import {
   getProductSkuLookupScope,
   normalizeImportUom,
   normalizedUomMatchesProduct,
+  summarizeBomDosageForms,
   validateBomImportObject,
   validatePartnerImportRow,
   validateProductImportRow,
@@ -99,6 +100,7 @@ export interface ImportPreviewResult {
     skuFallbackCount: number;
     roundedCostCount: number;
     largeRoundingCount: number;
+    dosageFormCounts?: Record<string, number>;
   };
   rows: ImportPreviewRow[];
   issues: ImportRowIssue[];
@@ -1426,6 +1428,8 @@ export async function previewBomsImport(
             productId: boms.productId,
             isActive: boms.isActive,
             versionStatus: boms.versionStatus,
+            dosageForm: boms.dosageForm,
+            bpomStatus: boms.bpomStatus,
           })
           .from(boms)
           .where(
@@ -1518,6 +1522,7 @@ export async function previewBomsImport(
 
   const previewRows: ImportPreviewRow[] = [];
   const allIssues: ImportRowIssue[] = [];
+  const effectiveDosageForms: string[] = [];
   let willInsert = 0;
   let willUpdate = 0;
   let willSkip = 0;
@@ -1637,6 +1642,14 @@ export async function previewBomsImport(
         continue;
       }
 
+      const effectiveDosageForm = p.data.dosageFormFromFile ? p.data.dosageForm : existing.dosageForm;
+      const effectiveBpomStatus = p.data.bpomStatusFromFile ? p.data.bpomStatus : existing.bpomStatus;
+      const preservedParts: string[] = [];
+      if (!p.data.dosageFormFromFile) preservedParts.push('bentuk sediaan');
+      if (!p.data.bpomStatusFromFile) preservedParts.push('status BPOM');
+      const preservedSuffix = preservedParts.length > 0 ? ` — ${preservedParts.join(' & ')} lama dipertahankan` : '';
+
+      effectiveDosageForms.push(effectiveDosageForm);
       willUpdate++;
       previewRows.push({
         rowNumber: p.rowNumber,
@@ -1647,7 +1660,7 @@ export async function previewBomsImport(
         componentCount: p.data.lines.length,
         action: 'update',
         matchedBy: 'external_id',
-        note: `Cocok via external_id (ID #${existing.id}); ${p.data.lines.length} komponen akan diganti.`,
+        note: `Cocok via external_id (ID #${existing.id}); ${p.data.lines.length} komponen akan diganti, ${effectiveDosageForm} / ${effectiveBpomStatus}${preservedSuffix}.`,
         issues: [],
       });
       continue;
@@ -1663,6 +1676,7 @@ export async function previewBomsImport(
       activeProductIds.add(fgProd.id);
     }
 
+    effectiveDosageForms.push(p.data.dosageForm);
     willInsert++;
     previewRows.push({
       rowNumber: p.rowNumber,
@@ -1694,6 +1708,7 @@ export async function previewBomsImport(
       skuFallbackCount: 0,
       roundedCostCount: 0,
       largeRoundingCount: 0,
+      dosageFormCounts: summarizeBomDosageForms(effectiveDosageForms),
     },
     rows: previewRows,
     issues: allIssues,
@@ -1813,6 +1828,8 @@ export async function commitBomsImportBatch(
             code: boms.code,
             externalId: boms.externalId,
             productId: boms.productId,
+            dosageForm: boms.dosageForm,
+            bpomStatus: boms.bpomStatus,
           })
           .from(boms)
           .where(
@@ -1986,13 +2003,14 @@ export async function commitBomsImportBatch(
       }
 
       // Preserve original externalSource, code, version, versionStatus, isActive on update.
+      // Preserve existing dosageForm/bpomStatus when the optional columns are blank/absent in the file.
       await tx
         .update(boms)
         .set({
           productId: fgProd.id,
           batchSize: bom.qty.toFixed(2),
-          dosageForm: bom.dosageForm,
-          bpomStatus: bom.bpomStatus,
+          dosageForm: bom.dosageFormFromFile ? bom.dosageForm : existing.dosageForm,
+          bpomStatus: bom.bpomStatusFromFile ? bom.bpomStatus : existing.bpomStatus,
           bomType: bom.bomType,
           consumption: 'flexible',
           maklonFeePerUnit: 0,

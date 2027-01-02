@@ -39467,6 +39467,8 @@ var BOM_TEMPLATE_HEADERS = [
   "product_qty",
   "product_uom_id",
   "type",
+  "dosage_form",
+  "bpom_status",
   "bom_line_ids/product_id",
   "bom_line_ids/product_qty",
   "bom_line_ids/product_uom_id"
@@ -39846,6 +39848,8 @@ var BOM_HEADER_ALIASES = {
   qty: ["product_qty", "quantity", "qty", "batch_size"],
   uom: ["product_uom_id", "unit_of_measure", "uom", "uom_id"],
   type: ["type", "bom_type"],
+  dosage_form: ["dosage_form", "dosage form", "bentuk_sediaan", "bentuk sediaan"],
+  bpom_status: ["bpom_status", "bpom status", "status_bpom", "status bpom"],
   line_product_ref: [
     "bom_line_ids/product_id",
     "components/component",
@@ -40379,6 +40383,35 @@ function evaluateProductSkuConflict(params) {
     message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`
   };
 }
+function normalizeBomOption(raw, allowed) {
+  const collapsed = raw.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!collapsed) return null;
+  for (const option of allowed) {
+    if (option.toLowerCase() === collapsed) {
+      return option;
+    }
+  }
+  return null;
+}
+function summarizeBomDosageForms(dosageForms) {
+  const counts = {};
+  for (const raw of dosageForms) {
+    const label = raw.trim();
+    if (!label) continue;
+    counts[label] = (counts[label] || 0) + 1;
+  }
+  const ordered = {};
+  for (const opt of BOM_DOSAGE_FORM_OPTIONS) {
+    if (counts[opt]) {
+      ordered[opt] = counts[opt];
+      delete counts[opt];
+    }
+  }
+  for (const key of Object.keys(counts).sort((a, b) => a.localeCompare(b))) {
+    ordered[key] = counts[key];
+  }
+  return ordered;
+}
 var BRACKET_SKU_RE = /^\[([^\]]+)\]/;
 function extractSkuFromBracketRef(raw) {
   const s = cleanCellString(raw);
@@ -40406,6 +40439,8 @@ function groupRawBomRows(rawRows) {
     const qty = cleanCellString(getField(row, BOM_HEADER_ALIASES.qty));
     const uom = cleanCellString(getField(row, BOM_HEADER_ALIASES.uom));
     const type = cleanCellString(getField(row, BOM_HEADER_ALIASES.type));
+    const dosageForm = cleanCellString(getField(row, BOM_HEADER_ALIASES.dosage_form));
+    const bpomStatus = cleanCellString(getField(row, BOM_HEADER_ALIASES.bpom_status));
     const componentRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_product_ref));
     const lineQty = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_qty));
     const lineUom = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_uom));
@@ -40422,6 +40457,8 @@ function groupRawBomRows(rawRows) {
         qty,
         uom,
         type,
+        dosageForm: dosageForm || void 0,
+        bpomStatus: bpomStatus || void 0,
         lines: []
       };
       if (hasLine) {
@@ -40541,23 +40578,61 @@ function validateBomImportObject(raw, options) {
       `Tipe BoM "${rawTypeStr}" tidak valid (gunakan "Manufacture this product" atau "Kit").`
     );
   }
-  const requestedDosage = cleanCellString(options?.dosageForm) || BOM_DEFAULT_DOSAGE_FORM;
-  const dosageForm = BOM_DOSAGE_FORM_OPTIONS.includes(requestedDosage) ? requestedDosage : null;
-  if (!dosageForm) {
-    pushIssue(
-      "dosage_form",
-      "INVALID_ENUM",
-      `Bentuk sediaan "${requestedDosage}" tidak valid.`
-    );
+  const rawDosageFromFile = cleanCellString(raw?.dosageForm);
+  const dosageFormFromFile = Boolean(rawDosageFromFile);
+  let dosageForm = null;
+  if (dosageFormFromFile) {
+    const fc = checkTextFormulaInjection(rawDosageFromFile);
+    if (!fc.ok) {
+      pushIssue("dosage_form", "FORMULA_INJECTION", fc.reason);
+    } else {
+      dosageForm = normalizeBomOption(rawDosageFromFile, BOM_DOSAGE_FORM_OPTIONS);
+      if (!dosageForm) {
+        pushIssue(
+          "dosage_form",
+          "INVALID_ENUM",
+          `Bentuk sediaan "${rawDosageFromFile}" tidak valid (pilihan yang sah: ${BOM_DOSAGE_FORM_OPTIONS.join(", ")}).`
+        );
+      }
+    }
+  } else {
+    const requestedDosage = cleanCellString(options?.dosageForm) || BOM_DEFAULT_DOSAGE_FORM;
+    dosageForm = normalizeBomOption(requestedDosage, BOM_DOSAGE_FORM_OPTIONS);
+    if (!dosageForm) {
+      pushIssue(
+        "dosage_form",
+        "INVALID_ENUM",
+        `Bentuk sediaan "${requestedDosage}" tidak valid (pilihan yang sah: ${BOM_DOSAGE_FORM_OPTIONS.join(", ")}).`
+      );
+    }
   }
-  const requestedBpom = cleanCellString(options?.bpomStatus) || BOM_DEFAULT_BPOM_STATUS;
-  const bpomStatus = BOM_BPOM_STATUS_OPTIONS.includes(requestedBpom) ? requestedBpom : null;
-  if (!bpomStatus) {
-    pushIssue(
-      "bpom_status",
-      "INVALID_ENUM",
-      `Status BPOM "${requestedBpom}" tidak valid.`
-    );
+  const rawBpomFromFile = cleanCellString(raw?.bpomStatus);
+  const bpomStatusFromFile = Boolean(rawBpomFromFile);
+  let bpomStatus = null;
+  if (bpomStatusFromFile) {
+    const fc = checkTextFormulaInjection(rawBpomFromFile);
+    if (!fc.ok) {
+      pushIssue("bpom_status", "FORMULA_INJECTION", fc.reason);
+    } else {
+      bpomStatus = normalizeBomOption(rawBpomFromFile, BOM_BPOM_STATUS_OPTIONS);
+      if (!bpomStatus) {
+        pushIssue(
+          "bpom_status",
+          "INVALID_ENUM",
+          `Status BPOM "${rawBpomFromFile}" tidak valid (pilihan yang sah: ${BOM_BPOM_STATUS_OPTIONS.join(", ")}).`
+        );
+      }
+    }
+  } else {
+    const requestedBpom = cleanCellString(options?.bpomStatus) || BOM_DEFAULT_BPOM_STATUS;
+    bpomStatus = normalizeBomOption(requestedBpom, BOM_BPOM_STATUS_OPTIONS);
+    if (!bpomStatus) {
+      pushIssue(
+        "bpom_status",
+        "INVALID_ENUM",
+        `Status BPOM "${requestedBpom}" tidak valid (pilihan yang sah: ${BOM_BPOM_STATUS_OPTIONS.join(", ")}).`
+      );
+    }
   }
   const rawLines = Array.isArray(raw?.lines) ? raw.lines : [];
   const normalizedLines = [];
@@ -40684,7 +40759,9 @@ function validateBomImportObject(raw, options) {
       uom,
       bomType,
       dosageForm,
+      dosageFormFromFile,
       bpomStatus,
+      bpomStatusFromFile,
       lines: normalizedLines,
       isShared: Boolean(options?.shareToAllCompanies)
     }
@@ -40731,6 +40808,8 @@ ${example2}
       "10.0",
       "Pcs",
       "Manufacture this product",
+      "",
+      "",
       '"[CONTOH-BB-001] Ekstrak Kunyit Fiktif"',
       "500.0",
       "g"
@@ -40741,11 +40820,15 @@ ${example2}
       "",
       "",
       "",
+      "",
+      "",
       '"[CONTOH-BK-001] Botol HDPE 100ml Fiktif"',
       "10.0",
       "Pcs"
     ].join(",");
     const row3 = [
+      "",
+      "",
       "",
       "",
       "",
@@ -41798,7 +41881,9 @@ async function previewBomsImport(tx, ctx, rawBoms, options) {
       externalId: boms.externalId,
       productId: boms.productId,
       isActive: boms.isActive,
-      versionStatus: boms.versionStatus
+      versionStatus: boms.versionStatus,
+      dosageForm: boms.dosageForm,
+      bpomStatus: boms.bpomStatus
     }).from(boms).where(
       (0, import_drizzle_orm22.and)(
         (0, import_drizzle_orm22.inArray)(boms.externalId, extIdsToLookup),
@@ -41858,6 +41943,7 @@ async function previewBomsImport(tx, ctx, rawBoms, options) {
   const usedCodesLower = new Set(companyBomCodesRows.map((r) => r.code.toLowerCase()));
   const previewRows = [];
   const allIssues = [];
+  const effectiveDosageForms = [];
   let willInsert = 0;
   let willUpdate = 0;
   let willSkip = 0;
@@ -41970,6 +42056,13 @@ async function previewBomsImport(tx, ctx, rawBoms, options) {
         });
         continue;
       }
+      const effectiveDosageForm = p.data.dosageFormFromFile ? p.data.dosageForm : existing.dosageForm;
+      const effectiveBpomStatus = p.data.bpomStatusFromFile ? p.data.bpomStatus : existing.bpomStatus;
+      const preservedParts = [];
+      if (!p.data.dosageFormFromFile) preservedParts.push("bentuk sediaan");
+      if (!p.data.bpomStatusFromFile) preservedParts.push("status BPOM");
+      const preservedSuffix = preservedParts.length > 0 ? ` \u2014 ${preservedParts.join(" & ")} lama dipertahankan` : "";
+      effectiveDosageForms.push(effectiveDosageForm);
       willUpdate++;
       previewRows.push({
         rowNumber: p.rowNumber,
@@ -41980,7 +42073,7 @@ async function previewBomsImport(tx, ctx, rawBoms, options) {
         componentCount: p.data.lines.length,
         action: "update",
         matchedBy: "external_id",
-        note: `Cocok via external_id (ID #${existing.id}); ${p.data.lines.length} komponen akan diganti.`,
+        note: `Cocok via external_id (ID #${existing.id}); ${p.data.lines.length} komponen akan diganti, ${effectiveDosageForm} / ${effectiveBpomStatus}${preservedSuffix}.`,
         issues: []
       });
       continue;
@@ -41994,6 +42087,7 @@ async function previewBomsImport(tx, ctx, rawBoms, options) {
     } else {
       activeProductIds.add(fgProd.id);
     }
+    effectiveDosageForms.push(p.data.dosageForm);
     willInsert++;
     previewRows.push({
       rowNumber: p.rowNumber,
@@ -42021,7 +42115,8 @@ async function previewBomsImport(tx, ctx, rawBoms, options) {
       failed,
       skuFallbackCount: 0,
       roundedCostCount: 0,
-      largeRoundingCount: 0
+      largeRoundingCount: 0,
+      dosageFormCounts: summarizeBomDosageForms(effectiveDosageForms)
     },
     rows: previewRows,
     issues: allIssues
@@ -42106,7 +42201,9 @@ async function commitBomsImportBatch(tx, ctx, rawBoms, options) {
       id: boms.id,
       code: boms.code,
       externalId: boms.externalId,
-      productId: boms.productId
+      productId: boms.productId,
+      dosageForm: boms.dosageForm,
+      bpomStatus: boms.bpomStatus
     }).from(boms).where(
       (0, import_drizzle_orm22.and)(
         (0, import_drizzle_orm22.inArray)(boms.externalId, extIds),
@@ -42245,8 +42342,8 @@ async function commitBomsImportBatch(tx, ctx, rawBoms, options) {
       await tx.update(boms).set({
         productId: fgProd.id,
         batchSize: bom.qty.toFixed(2),
-        dosageForm: bom.dosageForm,
-        bpomStatus: bom.bpomStatus,
+        dosageForm: bom.dosageFormFromFile ? bom.dosageForm : existing.dosageForm,
+        bpomStatus: bom.bpomStatusFromFile ? bom.bpomStatus : existing.bpomStatus,
         bomType: bom.bomType,
         consumption: "flexible",
         maklonFeePerUnit: 0,
