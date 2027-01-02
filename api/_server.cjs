@@ -33619,6 +33619,19 @@ function formatBomTypeForOdooExport(bomType) {
   if (lower === "subcontract" || lower === "subcontracting") return "Subcontracting";
   return "Manufacture this product";
 }
+function allocateDuplicateBomCode(baseCode, existingCodesLower) {
+  const cleaned = String(baseCode || "BOM").trim() || "BOM";
+  const stem = cleaned.replace(/-COPY(?:-\d+)?$/i, "") || cleaned;
+  const firstCandidate = `${stem}-COPY`;
+  if (!existingCodesLower.has(firstCandidate.toLowerCase())) {
+    return firstCandidate;
+  }
+  let suffix = 2;
+  while (existingCodesLower.has(`${stem}-COPY-${suffix}`.toLowerCase())) {
+    suffix += 1;
+  }
+  return `${stem}-COPY-${suffix}`;
+}
 function formatBomExportCsv(rows) {
   const linesOut = [BOM_TEMPLATE_HEADERS.map(csvEscapeCell).join(",")];
   for (const bom of rows) {
@@ -34653,6 +34666,138 @@ function registerPaginatedListRoutes(app) {
       } catch (error) {
         console.error("Bulk delete boms error:", error);
         return res.status(500).json({ error: "Gagal menghapus BoM." });
+      }
+    })
+  );
+  app.post(
+    "/api/boms/:id/duplicate",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "create_mo"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const sourceBomId = Number(req.params.id);
+        if (!Number.isInteger(sourceBomId) || sourceBomId <= 0) {
+          return res.status(400).json({ error: "ID BoM tidak valid." });
+        }
+        const scope = getRequestScope2(req);
+        const duplicated = await db.transaction(async (tx) => {
+          const [source] = await tx.select().from(boms).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(boms.id, sourceBomId),
+              (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+              (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true))
+            )
+          ).limit(1);
+          if (!source) return null;
+          const existingRows = await tx.select({ code: boms.code }).from(boms).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+              (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true))
+            )
+          );
+          const existingCodesLower = new Set(
+            existingRows.map((r) => String(r.code || "").trim().toLowerCase()).filter(Boolean)
+          );
+          const newCode = allocateDuplicateBomCode(source.code, existingCodesLower);
+          const targetCompanyId = source.companyId ?? req.activeCompanyId ?? null;
+          const [created] = await tx.insert(boms).values({
+            userId: source.userId,
+            companyId: targetCompanyId,
+            isShared: targetCompanyId === null ? true : source.isShared,
+            code: newCode,
+            version: "v1.0",
+            versionStatus: "draft",
+            isActive: false,
+            parentBomId: null,
+            activatedAt: null,
+            activatedByUserId: null,
+            productId: source.productId,
+            clientId: source.clientId,
+            batchSize: source.batchSize,
+            dosageForm: source.dosageForm,
+            bpomStatus: source.bpomStatus,
+            bomType: source.bomType,
+            subcontractVendorId: source.subcontractVendorId,
+            consumption: source.consumption,
+            maklonFeePerUnit: source.maklonFeePerUnit,
+            notes: source.notes,
+            externalSource: null,
+            externalId: null
+          }).returning({
+            id: boms.id,
+            code: boms.code,
+            versionStatus: boms.versionStatus,
+            isActive: boms.isActive
+          });
+          const srcLines = await tx.select().from(bomLines).where((0, import_drizzle_orm16.eq)(bomLines.bomId, source.id));
+          if (srcLines.length > 0) {
+            await tx.insert(bomLines).values(
+              srcLines.map((line) => ({
+                userId: line.userId,
+                companyId: targetCompanyId ?? line.companyId,
+                bomId: created.id,
+                componentId: line.componentId,
+                qtyPerBatch: line.qtyPerBatch,
+                allowancePct: line.allowancePct,
+                supplySource: line.supplySource,
+                alternativeGroup: line.alternativeGroup,
+                notes: line.notes
+              }))
+            );
+          }
+          const srcOps = await tx.select().from(bomOperations).where((0, import_drizzle_orm16.eq)(bomOperations.bomId, source.id));
+          if (srcOps.length > 0) {
+            await tx.insert(bomOperations).values(
+              srcOps.map((op) => ({
+                userId: op.userId,
+                companyId: targetCompanyId ?? op.companyId,
+                bomId: created.id,
+                sequence: op.sequence,
+                name: op.name,
+                workcenterId: op.workcenterId,
+                durationExpectedMin: op.durationExpectedMin,
+                notes: op.notes
+              }))
+            );
+          }
+          const srcByproducts = await tx.select().from(bomByproducts).where((0, import_drizzle_orm16.eq)(bomByproducts.bomId, source.id));
+          if (srcByproducts.length > 0) {
+            await tx.insert(bomByproducts).values(
+              srcByproducts.map((bp) => ({
+                userId: bp.userId,
+                companyId: targetCompanyId ?? bp.companyId,
+                bomId: created.id,
+                productId: bp.productId,
+                qtyPerBatch: bp.qtyPerBatch,
+                costSharePct: bp.costSharePct,
+                notes: bp.notes
+              }))
+            );
+          }
+          return { created, sourceCode: source.code };
+        });
+        if (!duplicated) {
+          return res.status(404).json({ error: "BoM tidak ditemukan." });
+        }
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: "duplicate_bom",
+          entityType: "bom",
+          entityId: duplicated.created.id,
+          summary: `Menduplikasi BoM ${duplicated.sourceCode} menjadi draft ${duplicated.created.code}`,
+          afterJson: JSON.stringify({
+            sourceBomId,
+            sourceCode: duplicated.sourceCode,
+            newBomId: duplicated.created.id,
+            newCode: duplicated.created.code
+          })
+        });
+        return res.status(201).json(duplicated.created);
+      } catch (error) {
+        console.error("Duplicate bom error:", error);
+        return res.status(500).json({ error: "Gagal menduplikasi BoM." });
       }
     })
   );
