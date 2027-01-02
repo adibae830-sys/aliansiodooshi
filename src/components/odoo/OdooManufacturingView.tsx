@@ -54,6 +54,7 @@ import { useRowSelection } from '../../lib/useRowSelection';
 import { SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
 import { OdooImportDialog } from './OdooImportDialog';
+import { OdooBomsBrowser } from './OdooBomsBrowser';
 import {
   getOdooListRowPad,
   ODOO_LIST_GROUP_ROW_CLASS,
@@ -1062,6 +1063,42 @@ export function OdooManufacturingView({
           setProductFormMode('new');
         }}
         onJumpToApp={onJumpToApp}
+      />
+    );
+  }
+
+  if (subMenu === 'bom' && viewMode === 'list') {
+    const bomCompanyIds =
+      data.selectedCompanyIds && data.selectedCompanyIds.length > 0
+        ? data.selectedCompanyIds
+        : data.activeCompany?.id
+          ? [data.activeCompany.id]
+          : [];
+    const bomCompanyIdsKey = Array.from(new Set(bomCompanyIds))
+      .sort((a, b) => a - b)
+      .join(',');
+
+    return (
+      <OdooBomsBrowser
+        data={data}
+        accentColor={accentColor}
+        uiDensity={data.appSettings?.uiDensity}
+        isTradingCompany={isTradingCompany}
+        canCreateMo={canCreateMo}
+        canImportData={canImportData}
+        busyId={busyId}
+        userId={data.user?.id ?? null}
+        activeCompanyCode={data.activeCompany?.code || 'SHI'}
+        activeCompanyIdsKey={bomCompanyIdsKey}
+        getToken={getToken}
+        onOpenNew={onOpenNewBom}
+        onOpenBom={(bomId) => {
+          setSelectedBomId(bomId);
+          setViewMode('form');
+        }}
+        onBulkReplaceBomComponent={onBulkReplaceBomComponent}
+        onImportComplete={onImportComplete}
+        onToast={onToast}
       />
     );
   }

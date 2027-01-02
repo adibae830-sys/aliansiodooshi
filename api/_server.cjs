@@ -31845,10 +31845,1465 @@ var import_drizzle_orm16 = require("drizzle-orm");
 init_db();
 init_companies();
 init_schema();
+
+// src/server/import/normalize.ts
+var IMPORT_BATCH_SIZE = 500;
+var IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024;
+var IMPORT_MAX_TOTAL_ROWS = 5e4;
+var PARTNER_TEMPLATE_HEADERS = [
+  "external_id",
+  "name",
+  "partner_type",
+  "phone",
+  "email",
+  "city",
+  "address",
+  "npwp",
+  "bpom_reg_prefix",
+  "notes"
+];
+var PRODUCT_TEMPLATE_HEADERS = [
+  "external_id",
+  "sku",
+  "name",
+  "product_type",
+  "category",
+  "ownership",
+  "owner_partner_external_id",
+  "uom",
+  "sale_price",
+  "unit_cost",
+  "currency",
+  "min_stock",
+  "requires_lot",
+  "shelf_life_days",
+  "can_sell",
+  "can_purchase",
+  "sales_tax_rate",
+  "purchase_tax_rate",
+  "barcode",
+  "tags",
+  "internal_notes"
+];
+var BOM_TEMPLATE_HEADERS = [
+  "id",
+  "product_tmpl_id",
+  "product_qty",
+  "product_uom_id",
+  "type",
+  "dosage_form",
+  "bpom_status",
+  "bom_line_ids/product_id",
+  "bom_line_ids/product_qty",
+  "bom_line_ids/product_uom_id"
+];
+var BOM_DOSAGE_FORM_OPTIONS = [
+  "Kapsul",
+  "Sirup",
+  "Teh Celup",
+  "Serbuk Instan",
+  "Minyak Balur"
+];
+var BOM_BPOM_STATUS_OPTIONS = [
+  "Draft R&D",
+  "Uji Stabilitas",
+  "Terdaftar"
+];
+var BOM_DEFAULT_BPOM_STATUS = "Draft R&D";
+var BOM_DEFAULT_DOSAGE_FORM = "Kapsul";
+var FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+var PHONE_PLUS_ALLOWED_RE = /^\+\d{6,15}$/;
+var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function checkTextFormulaInjection(raw, options) {
+  if (!raw) return { ok: true };
+  if (FORMULA_PREFIX_RE.test(raw)) {
+    if (options?.isPhone && PHONE_PLUS_ALLOWED_RE.test(raw)) {
+      return { ok: true };
+    }
+    if (options?.isPhone && raw.startsWith("+")) {
+      return {
+        ok: false,
+        reason: 'Nomor telepon berawalan "+" wajib berformat + diikuti 6-15 digit angka tanpa spasi/tanda lain.'
+      };
+    }
+    return {
+      ok: false,
+      reason: "Nilai tidak boleh diawali karakter formula (=, +, -, @, tab, atau baris baru)."
+    };
+  }
+  return { ok: true };
+}
+function cleanCellString(raw) {
+  if (raw === null || raw === void 0) return "";
+  if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
+  if (typeof raw === "boolean") return raw ? "true" : "false";
+  return String(raw).trim();
+}
+function validateForeignCurrencyRejected(raw) {
+  const s = cleanCellString(raw).toUpperCase();
+  if (!s) return null;
+  if (s === "IDR" || s === "RP" || s === "RP." || s === "RUPIAH") return null;
+  return `Mata uang "${s}" ditolak. Hanya IDR yang didukung saat impor.`;
+}
+var UOM_MAP = {
+  unit: "pcs",
+  units: "pcs",
+  "unit(s)": "pcs",
+  pcs: "pcs",
+  pc: "pcs",
+  piece: "pcs",
+  pieces: "pcs",
+  buah: "pcs",
+  ea: "pcs",
+  each: "pcs",
+  kg: "kg",
+  kgs: "kg",
+  kilogram: "kg",
+  kilograms: "kg",
+  kilo: "kg",
+  g: "gram",
+  gr: "gram",
+  gm: "gram",
+  gram: "gram",
+  grams: "gram",
+  mg: "mg",
+  milligram: "mg",
+  miligram: "mg",
+  l: "liter",
+  lt: "liter",
+  ltr: "liter",
+  liter: "liter",
+  litre: "liter",
+  liters: "liter",
+  litres: "liter",
+  ml: "ml",
+  milliliter: "ml",
+  mililiter: "ml",
+  box: "box",
+  boxes: "box",
+  dus: "box",
+  kotak: "box",
+  carton: "karton",
+  karton: "karton",
+  ctn: "karton",
+  bottle: "botol",
+  bottles: "botol",
+  botol: "botol",
+  btl: "botol",
+  sachet: "sachet",
+  sac: "sachet",
+  pack: "pack",
+  packs: "pack",
+  pak: "pack",
+  set: "set",
+  sets: "set",
+  roll: "roll",
+  rolls: "roll",
+  rol: "roll",
+  strip: "strip",
+  strips: "strip",
+  blister: "blister",
+  kapsul: "kapsul",
+  capsule: "kapsul",
+  capsules: "kapsul",
+  tablet: "tablet",
+  tablets: "tablet",
+  tab: "tablet",
+  jar: "jar",
+  jars: "jar",
+  pouch: "pouch",
+  drum: "drum",
+  zak: "zak",
+  sak: "zak",
+  bag: "bag",
+  bags: "bag",
+  meter: "meter",
+  meters: "meter",
+  m: "meter",
+  hour: "jam",
+  hours: "jam",
+  jam: "jam",
+  hr: "jam",
+  hrs: "jam",
+  service: "jasa",
+  jasa: "jasa"
+};
+function normalizeImportUom(raw) {
+  const s = cleanCellString(raw);
+  if (!s) return null;
+  return UOM_MAP[s.toLowerCase()] ?? null;
+}
+var CATEGORY_MAP = {
+  finished_good: "finished_good",
+  finished_goods: "finished_good",
+  "finished good": "finished_good",
+  "finished goods": "finished_good",
+  fg: "finished_good",
+  "barang jadi": "finished_good",
+  "produk jadi": "finished_good",
+  saleable: "finished_good",
+  raw_material: "raw_material",
+  raw_materials: "raw_material",
+  "raw material": "raw_material",
+  "raw materials": "raw_material",
+  rm: "raw_material",
+  "bahan baku": "raw_material",
+  "bahan utama": "raw_material",
+  "bahan aktif": "raw_material",
+  "bahan penolong": "raw_material",
+  ekstrak: "raw_material",
+  packaging: "packaging",
+  pkg: "packaging",
+  kemasan: "packaging",
+  "bahan kemas": "packaging",
+  "packaging material": "packaging"
+};
+function normalizeImportProductCategory(raw) {
+  const s = cleanCellString(raw).toLowerCase().replace(/\s+/g, " ");
+  if (!s) return null;
+  const parts = s.split("/").map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    if (CATEGORY_MAP[parts[i]]) return CATEGORY_MAP[parts[i]];
+  }
+  if (CATEGORY_MAP[s]) return CATEGORY_MAP[s];
+  return null;
+}
+var PARTNER_TYPE_MAP = {
+  client: "client",
+  klien: "client",
+  "klien maklon": "client",
+  supplier: "supplier",
+  vendor: "supplier",
+  pemasok: "supplier",
+  both: "both",
+  keduanya: "both",
+  "client_and_supplier": "both",
+  trading_company: "trading_company",
+  trading: "trading_company",
+  customer: "customer",
+  pelanggan: "customer"
+};
+var OWNERSHIP_MAP = {
+  factory: "factory",
+  shi_owned: "factory",
+  pabrik: "factory",
+  shi: "factory",
+  client_consigned: "client_consigned",
+  customer_owned: "client_consigned",
+  consigned: "client_consigned",
+  titipan: "client_consigned",
+  "titipan klien": "client_consigned",
+  trading_owned: "trading_owned",
+  trading: "trading_owned"
+};
+var PRODUCT_TYPE_MAP = {
+  goods: "goods",
+  product: "goods",
+  consu: "goods",
+  consumable: "goods",
+  storable: "goods",
+  "storable product": "goods",
+  barang: "goods",
+  service: "service",
+  jasa: "service",
+  combo: "combo"
+};
+function cleanFloatNoise(num2) {
+  if (!Number.isFinite(num2)) return num2;
+  return Number.parseFloat(num2.toPrecision(12));
+}
+function parseImportNumber(raw, numberFormat = "en-US") {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? { ok: true, value: raw } : { ok: false, reason: "Angka tidak valid." };
+  }
+  const s = cleanCellString(raw);
+  if (!s) return { ok: true, value: 0 };
+  if (/^[=@\t\r]/.test(s)) {
+    return { ok: false, reason: "Nilai numerik tidak boleh diawali karakter formula." };
+  }
+  let normalized = s.replace(/\s+/g, "");
+  if (numberFormat === "id-ID") {
+    normalized = normalized.replace(/\./g, "").replace(",", ".");
+  } else {
+    normalized = normalized.replace(/,/g, "");
+  }
+  if (!/^-?\d+(\.\d+)?$/.test(normalized)) {
+    return { ok: false, reason: `Format angka "${s}" tidak valid untuk format ${numberFormat}.` };
+  }
+  const num2 = Number(normalized);
+  if (!Number.isFinite(num2)) return { ok: false, reason: `Angka "${s}" di luar jangkauan.` };
+  return { ok: true, value: num2 };
+}
+function parseImportBoolean(raw, defaultValue) {
+  if (typeof raw === "boolean") return { ok: true, value: raw };
+  const s = cleanCellString(raw).toLowerCase();
+  if (!s) return { ok: true, value: defaultValue };
+  if (["true", "1", "yes", "y", "ya"].includes(s)) return { ok: true, value: true };
+  if (["false", "0", "no", "n", "tidak"].includes(s)) return { ok: true, value: false };
+  return { ok: false, reason: `Nilai boolean "${s}" tidak valid (gunakan true/false atau 1/0).` };
+}
+function detectCsvDelimiter(firstLine) {
+  let commas = 0;
+  let semis = 0;
+  let inQuotes = false;
+  for (let i = 0; i < firstLine.length; i++) {
+    const ch = firstLine[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (!inQuotes) {
+      if (ch === ",") commas++;
+      else if (ch === ";") semis++;
+    }
+  }
+  return semis > commas ? ";" : ",";
+}
+function parseCsvText(rawText) {
+  const text2 = rawText.replace(/^\uFEFF/, "");
+  if (!text2.trim()) return { headers: [], rows: [] };
+  const firstNewline = text2.search(/\r?\n/);
+  const firstLine = firstNewline === -1 ? text2 : text2.slice(0, firstNewline);
+  const delimiter = detectCsvDelimiter(firstLine);
+  const matrix = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+  for (let i = 0; i < text2.length; i++) {
+    const ch = text2[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text2[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\r") {
+      if (text2[i + 1] === "\n") i++;
+      row.push(cell);
+      cell = "";
+      if (row.some((c) => c.trim() !== "")) matrix.push(row);
+      row = [];
+    } else if (ch === "\n") {
+      row.push(cell);
+      cell = "";
+      if (row.some((c) => c.trim() !== "")) matrix.push(row);
+      row = [];
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell);
+  if (row.some((c) => c.trim() !== "")) matrix.push(row);
+  if (matrix.length === 0) return { headers: [], rows: [] };
+  const rawHeaders = matrix[0].map((h) => h.trim());
+  const seenNormalizedHeaders = /* @__PURE__ */ new Set();
+  const keepCol = rawHeaders.map((h) => {
+    if (!h) return false;
+    const norm = normalizeHeaderKey(h);
+    if (!norm || seenNormalizedHeaders.has(norm)) return false;
+    seenNormalizedHeaders.add(norm);
+    return true;
+  });
+  const headers = rawHeaders.filter((_, idx) => keepCol[idx]);
+  const rows = [];
+  for (let r = 1; r < matrix.length; r++) {
+    const rec = {};
+    for (let c = 0; c < rawHeaders.length; c++) {
+      if (!keepCol[c]) continue;
+      rec[rawHeaders[c]] = matrix[r][c] ?? "";
+    }
+    rows.push(rec);
+  }
+  return { headers, rows };
+}
+function normalizeHeaderKey(raw) {
+  return raw.replace(/^\uFEFF/, "").trim().toLowerCase().replace(/[\s_-]+/g, "_").replace(/^_+|_+$/g, "");
+}
+var PARTNER_HEADER_ALIASES = {
+  external_id: ["external_id", "id", "externalid"],
+  name: ["name", "display_name"],
+  partner_type: ["partner_type", "partnertype", "type"],
+  phone: ["phone", "mobile"],
+  email: ["email"],
+  city: ["city"],
+  address: ["address", "street"],
+  npwp: ["npwp", "vat", "tax_id"],
+  bpom_reg_prefix: ["bpom_reg_prefix", "bpomregprefix"],
+  notes: ["notes", "comment"]
+};
+var PRODUCT_HEADER_ALIASES = {
+  external_id: ["external_id", "id", "externalid"],
+  currency: ["currency", "currency_code", "currency_id"],
+  sku: ["sku", "default_code", "internal_reference"],
+  name: ["name"],
+  category: ["category", "categ_id", "product_category"],
+  ownership: ["ownership"],
+  owner_partner_external_id: ["owner_partner_external_id", "owner_partner_id"],
+  uom: ["uom", "uom_id", "unit_of_measure"],
+  unit_cost: ["unit_cost", "cost_price", "standard_price", "cost"],
+  sale_price: ["sale_price", "list_price", "sales_price"],
+  min_stock: ["min_stock"],
+  product_type: ["product_type", "type"],
+  requires_lot: ["requires_lot", "tracking"],
+  shelf_life_days: ["shelf_life_days", "expiry_days", "expiration_time"],
+  can_sell: ["can_sell", "sale_ok"],
+  can_purchase: ["can_purchase", "purchase_ok"],
+  tax_rate: ["tax_rate"],
+  sales_tax_rate: ["sales_tax_rate"],
+  purchase_tax_rate: ["purchase_tax_rate"],
+  barcode: ["barcode"],
+  tags: ["tags", "product_tags"],
+  internal_notes: ["internal_notes", "description"],
+  bpom_reg_number: ["bpom_reg_number"]
+};
+var BOM_HEADER_ALIASES = {
+  external_id: ["id", "external_id", "externalid"],
+  product_ref: ["product_tmpl_id", "product", "product_id"],
+  qty: ["product_qty", "quantity", "qty", "batch_size"],
+  uom: ["product_uom_id", "unit_of_measure", "uom", "uom_id"],
+  type: ["type", "bom_type"],
+  dosage_form: ["dosage_form", "dosage form", "bentuk_sediaan", "bentuk sediaan"],
+  bpom_status: ["bpom_status", "bpom status", "status_bpom", "status bpom"],
+  line_product_ref: [
+    "bom_line_ids/product_id",
+    "components/component",
+    "components/product",
+    "component_id",
+    "component"
+  ],
+  line_qty: ["bom_line_ids/product_qty", "components/quantity", "component_qty"],
+  line_uom: ["bom_line_ids/product_uom_id", "components/unit_of_measure", "component_uom"]
+};
+var KNOWN_PARTNER_HEADER_KEYS = new Set(
+  Object.values(PARTNER_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
+);
+var KNOWN_PRODUCT_HEADER_KEYS = new Set(
+  Object.values(PRODUCT_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
+);
+var KNOWN_BOM_HEADER_KEYS = new Set(
+  Object.values(BOM_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
+);
+function findIgnoredImportHeaders(entity, rawHeaders) {
+  const known = entity === "partners" ? KNOWN_PARTNER_HEADER_KEYS : entity === "products" ? KNOWN_PRODUCT_HEADER_KEYS : KNOWN_BOM_HEADER_KEYS;
+  const seen = /* @__PURE__ */ new Set();
+  const ignored = [];
+  for (const h of rawHeaders) {
+    const trimmed = String(h || "").replace(/^\uFEFF/, "").trim();
+    if (!trimmed) continue;
+    const norm = normalizeHeaderKey(trimmed);
+    if (!known.has(norm) && !seen.has(norm)) {
+      seen.add(norm);
+      ignored.push(trimmed);
+    }
+  }
+  return ignored;
+}
+function getField(raw, aliases) {
+  for (const key of aliases) {
+    if (key in raw && raw[key] !== void 0) return raw[key];
+  }
+  const normMap = /* @__PURE__ */ new Map();
+  for (const k of Object.keys(raw)) {
+    const nk = normalizeHeaderKey(k);
+    if (!normMap.has(nk)) normMap.set(nk, k);
+  }
+  for (const key of aliases) {
+    const found = normMap.get(normalizeHeaderKey(key));
+    if (found !== void 0) return raw[found];
+  }
+  return void 0;
+}
+function validatePartnerImportRow(raw, rowNumber, options) {
+  const issues = [];
+  const externalId = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.external_id));
+  const pushIssue = (field, code, message) => {
+    issues.push({ row: rowNumber, externalId, field, code, message });
+  };
+  if (!externalId) {
+    pushIssue("external_id", "EXTERNAL_ID_REQUIRED", "external_id wajib diisi.");
+  } else if (externalId.length > 120) {
+    pushIssue("external_id", "TOO_LONG", "external_id maksimal 120 karakter.");
+  } else {
+    const fc = checkTextFormulaInjection(externalId);
+    if (!fc.ok) pushIssue("external_id", "FORMULA_INJECTION", fc.reason);
+  }
+  const name = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.name));
+  if (!name) {
+    pushIssue("name", "REQUIRED", "Nama partner wajib diisi.");
+  } else if (name.length > 200) {
+    pushIssue("name", "TOO_LONG", "Nama partner maksimal 200 karakter.");
+  } else {
+    const fc = checkTextFormulaInjection(name);
+    if (!fc.ok) pushIssue("name", "FORMULA_INJECTION", fc.reason);
+  }
+  const rawPartnerType = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.partner_type));
+  let partnerType = "client";
+  if (!rawPartnerType) {
+    pushIssue(
+      "partner_type",
+      "REQUIRED",
+      "partner_type wajib diisi (client, supplier, both, customer, trading_company)."
+    );
+  } else {
+    const mapped = PARTNER_TYPE_MAP[rawPartnerType.toLowerCase()];
+    if (!mapped) {
+      pushIssue(
+        "partner_type",
+        "INVALID_ENUM",
+        `partner_type "${rawPartnerType}" tidak valid (gunakan client/supplier/both/customer/trading_company).`
+      );
+    } else {
+      partnerType = mapped;
+    }
+  }
+  const phone = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.phone));
+  if (phone) {
+    if (phone.length > 40) {
+      pushIssue("phone", "TOO_LONG", "Nomor telepon maksimal 40 karakter.");
+    } else {
+      const fc = checkTextFormulaInjection(phone, { isPhone: true });
+      if (!fc.ok) pushIssue("phone", "FORMULA_INJECTION", fc.reason);
+    }
+  }
+  const email = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.email));
+  if (email) {
+    if (email.length > 160) {
+      pushIssue("email", "TOO_LONG", "Email maksimal 160 karakter.");
+    } else {
+      const fc = checkTextFormulaInjection(email);
+      if (!fc.ok) pushIssue("email", "FORMULA_INJECTION", fc.reason);
+      else if (!EMAIL_RE.test(email)) {
+        pushIssue("email", "INVALID_FORMAT", `Format email "${email}" tidak valid.`);
+      }
+    }
+  }
+  const checkOptionalText = (field, aliases, maxLen) => {
+    const val = cleanCellString(getField(raw, aliases));
+    if (!val) return null;
+    if (val.length > maxLen) {
+      pushIssue(field, "TOO_LONG", `${field} maksimal ${maxLen} karakter.`);
+      return null;
+    }
+    const fc = checkTextFormulaInjection(val);
+    if (!fc.ok) {
+      pushIssue(field, "FORMULA_INJECTION", fc.reason);
+      return null;
+    }
+    return val;
+  };
+  const city = checkOptionalText("city", PARTNER_HEADER_ALIASES.city, 100);
+  const address = checkOptionalText("address", PARTNER_HEADER_ALIASES.address, 500);
+  const npwp = checkOptionalText("npwp", PARTNER_HEADER_ALIASES.npwp, 60);
+  const bpomRegPrefix = checkOptionalText(
+    "bpom_reg_prefix",
+    PARTNER_HEADER_ALIASES.bpom_reg_prefix,
+    60
+  );
+  const notes = checkOptionalText("notes", PARTNER_HEADER_ALIASES.notes, 2e3);
+  if (issues.length > 0) {
+    return { ok: false, issues };
+  }
+  return {
+    ok: true,
+    issues: [],
+    data: {
+      rowNumber,
+      externalId,
+      name,
+      partnerType,
+      phone: phone || null,
+      email: email || null,
+      city,
+      address,
+      npwp,
+      bpomRegPrefix,
+      notes,
+      isShared: Boolean(options?.shareToAllCompanies)
+    }
+  };
+}
+function validateProductImportRow(raw, rowNumber, options) {
+  const issues = [];
+  const warnings = [];
+  const numberFormat = options?.numberFormat || "en-US";
+  const roundUnitCost = Boolean(options?.roundUnitCost);
+  const externalId = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.external_id));
+  const pushIssue = (field, code, message) => {
+    issues.push({ row: rowNumber, externalId, field, code, message });
+  };
+  if (!externalId) {
+    if (!options?.allowEmptyExternalIdForSkuMatch) {
+      pushIssue("external_id", "EXTERNAL_ID_REQUIRED", "external_id wajib diisi.");
+    }
+  } else if (externalId.length > 120) {
+    pushIssue("external_id", "TOO_LONG", "external_id maksimal 120 karakter.");
+  } else {
+    const fc = checkTextFormulaInjection(externalId);
+    if (!fc.ok) pushIssue("external_id", "FORMULA_INJECTION", fc.reason);
+  }
+  const currencyErr = validateForeignCurrencyRejected(
+    getField(raw, PRODUCT_HEADER_ALIASES.currency)
+  );
+  if (currencyErr) {
+    pushIssue("currency", "CURRENCY_NOT_IDR", currencyErr);
+  }
+  const sku = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.sku));
+  if (!sku) {
+    pushIssue("sku", "REQUIRED", "SKU (Internal Reference / default_code) wajib diisi.");
+  } else if (sku.length > 80) {
+    pushIssue("sku", "TOO_LONG", "SKU maksimal 80 karakter.");
+  } else {
+    const fc = checkTextFormulaInjection(sku);
+    if (!fc.ok) pushIssue("sku", "FORMULA_INJECTION", fc.reason);
+  }
+  const name = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.name));
+  if (!name) {
+    pushIssue("name", "REQUIRED", "Nama produk wajib diisi.");
+  } else if (name.length > 200) {
+    pushIssue("name", "TOO_LONG", "Nama produk maksimal 200 karakter.");
+  } else {
+    const fc = checkTextFormulaInjection(name);
+    if (!fc.ok) pushIssue("name", "FORMULA_INJECTION", fc.reason);
+  }
+  const rawCategory = getField(raw, PRODUCT_HEADER_ALIASES.category);
+  const category = normalizeImportProductCategory(rawCategory);
+  if (!category) {
+    pushIssue(
+      "category",
+      "INVALID_ENUM",
+      `Kategori "${cleanCellString(rawCategory)}" tidak dikenali (gunakan finished_good, raw_material, atau packaging).`
+    );
+  }
+  const rawOwnership = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.ownership)) || "factory";
+  const ownership = OWNERSHIP_MAP[rawOwnership.toLowerCase()];
+  if (!ownership) {
+    pushIssue(
+      "ownership",
+      "INVALID_ENUM",
+      `ownership "${rawOwnership}" tidak valid (gunakan factory, client_consigned, atau trading_owned).`
+    );
+  }
+  const ownerPartnerExternalId = cleanCellString(
+    getField(raw, PRODUCT_HEADER_ALIASES.owner_partner_external_id)
+  );
+  if (ownerPartnerExternalId) {
+    const fc = checkTextFormulaInjection(ownerPartnerExternalId);
+    if (!fc.ok) pushIssue("owner_partner_external_id", "FORMULA_INJECTION", fc.reason);
+  }
+  if (ownership === "client_consigned" && !ownerPartnerExternalId) {
+    pushIssue(
+      "owner_partner_external_id",
+      "REQUIRED_FOR_CONSIGNED",
+      "owner_partner_external_id wajib diisi untuk produk titipan klien (client_consigned)."
+    );
+  }
+  const rawUom = getField(raw, PRODUCT_HEADER_ALIASES.uom);
+  const rawUomStr = cleanCellString(rawUom);
+  const uom = normalizeImportUom(rawUom);
+  if (!rawUomStr) {
+    pushIssue("uom", "INVALID_UOM", "uom wajib diisi sesuai kamus UoM (mis. pcs, kg, gram, liter, botol).");
+  } else {
+    const fc = checkTextFormulaInjection(rawUomStr);
+    if (!fc.ok) {
+      pushIssue("uom", "FORMULA_INJECTION", fc.reason);
+    } else if (!uom) {
+      pushIssue(
+        "uom",
+        "INVALID_UOM",
+        `uom "${rawUomStr}" tidak dikenali dalam kamus UoM (mis. pcs, kg, gram, liter, botol, box, karton).`
+      );
+    }
+  }
+  const unitCostRes = parseImportNumber(
+    getField(raw, PRODUCT_HEADER_ALIASES.unit_cost),
+    numberFormat
+  );
+  let resolvedUnitCost = 0;
+  let roundedCost = null;
+  if (!unitCostRes.ok) {
+    pushIssue("unit_cost", "INVALID_NUMBER", unitCostRes.reason);
+  } else if (unitCostRes.value < 0) {
+    pushIssue("unit_cost", "NEGATIVE_VALUE", "unit_cost tidak boleh negatif.");
+  } else {
+    const cleaned = cleanFloatNoise(unitCostRes.value);
+    if (Number.isInteger(cleaned)) {
+      resolvedUnitCost = cleaned;
+    } else if (roundUnitCost) {
+      resolvedUnitCost = Math.round(cleaned);
+      const largeRounding = cleaned > 0 && cleaned < 10;
+      roundedCost = { from: cleaned, to: resolvedUnitCost, largeRounding };
+      warnings.push(
+        largeRounding ? `Cost dibulatkan dari ${cleaned} menjadi ${resolvedUnitCost} (pembulatan besar).` : `Cost dibulatkan dari ${cleaned} menjadi ${resolvedUnitCost}.`
+      );
+    } else {
+      pushIssue(
+        "unit_cost",
+        "DECIMAL_NOT_ALLOWED",
+        'unit_cost/cost_price harus berupa bilangan bulat IDR (nilai desimal ditolak; centang "Bulatkan biaya ke rupiah terdekat" bila diperlukan).'
+      );
+    }
+  }
+  const salePriceRes = parseImportNumber(
+    getField(raw, PRODUCT_HEADER_ALIASES.sale_price),
+    numberFormat
+  );
+  let resolvedSalePrice = 0;
+  if (!salePriceRes.ok) {
+    pushIssue("sale_price", "INVALID_NUMBER", salePriceRes.reason);
+  } else if (salePriceRes.value < 0) {
+    pushIssue("sale_price", "NEGATIVE_VALUE", "sale_price tidak boleh negatif.");
+  } else {
+    const cleanedSale = cleanFloatNoise(salePriceRes.value);
+    if (!Number.isInteger(cleanedSale)) {
+      pushIssue("sale_price", "DECIMAL_NOT_ALLOWED", "sale_price harus berupa bilangan bulat IDR (nilai desimal ditolak).");
+    } else {
+      resolvedSalePrice = cleanedSale;
+    }
+  }
+  const minStockRes = parseImportNumber(
+    getField(raw, PRODUCT_HEADER_ALIASES.min_stock),
+    numberFormat
+  );
+  if (!minStockRes.ok) pushIssue("min_stock", "INVALID_NUMBER", minStockRes.reason);
+  else if (minStockRes.value < 0) pushIssue("min_stock", "NEGATIVE_VALUE", "min_stock tidak boleh negatif.");
+  const rawProductType = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.product_type)).replace(/\s+/g, " ") || "goods";
+  const productType = PRODUCT_TYPE_MAP[rawProductType.toLowerCase()];
+  if (!productType) {
+    pushIssue(
+      "product_type",
+      "INVALID_ENUM",
+      `product_type "${rawProductType}" tidak valid (gunakan Storable Product/Consumable/Goods/Service/Combo).`
+    );
+  }
+  const rawTrackingRaw = getField(raw, PRODUCT_HEADER_ALIASES.requires_lot);
+  const rawTracking = cleanCellString(rawTrackingRaw).toLowerCase().replace(/\s+/g, " ");
+  let requiresLot = productType !== "service";
+  if (rawTracking === "by unique serial number" || rawTracking === "by serial number" || rawTracking === "serial number" || rawTracking === "serial") {
+    pushIssue(
+      "requires_lot",
+      "SERIAL_NOT_SUPPORTED",
+      'Tracking "By Unique Serial Number" belum didukung. Gunakan "By Lots" atau "No Tracking".'
+    );
+  } else if (rawTracking === "by lots" || rawTracking === "by lot" || rawTracking === "lot" || rawTracking === "lots") {
+    requiresLot = true;
+  } else if (rawTracking === "no tracking" || rawTracking === "none") {
+    requiresLot = false;
+  } else {
+    const requiresLotRes = parseImportBoolean(rawTrackingRaw, productType !== "service");
+    if (!requiresLotRes.ok) {
+      pushIssue("requires_lot", "INVALID_BOOLEAN", requiresLotRes.reason);
+    } else {
+      requiresLot = requiresLotRes.value;
+    }
+  }
+  const rawShelfLife = getField(raw, PRODUCT_HEADER_ALIASES.shelf_life_days);
+  const rawShelfLifeStr = cleanCellString(rawShelfLife);
+  let shelfLifeDays = null;
+  if (rawShelfLifeStr) {
+    const slRes = parseImportNumber(rawShelfLife, numberFormat);
+    if (!slRes.ok) {
+      pushIssue("shelf_life_days", "INVALID_SHELF_LIFE", slRes.reason);
+    } else {
+      const cleanedSl = cleanFloatNoise(slRes.value);
+      if (!Number.isInteger(cleanedSl) || cleanedSl <= 0 || cleanedSl > 36500) {
+        pushIssue(
+          "shelf_life_days",
+          "INVALID_SHELF_LIFE",
+          "shelf_life_days harus berupa bilangan bulat positif antara 1 sampai 36500 hari."
+        );
+      } else {
+        shelfLifeDays = cleanedSl;
+      }
+    }
+  }
+  const canSellRes = parseImportBoolean(getField(raw, PRODUCT_HEADER_ALIASES.can_sell), true);
+  if (!canSellRes.ok) pushIssue("can_sell", "INVALID_BOOLEAN", canSellRes.reason);
+  const canPurchaseRes = parseImportBoolean(
+    getField(raw, PRODUCT_HEADER_ALIASES.can_purchase),
+    true
+  );
+  if (!canPurchaseRes.ok) pushIssue("can_purchase", "INVALID_BOOLEAN", canPurchaseRes.reason);
+  const unifiedTaxRaw = getField(raw, PRODUCT_HEADER_ALIASES.tax_rate);
+  const salesTaxRaw = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.sales_tax_rate)) !== "" ? getField(raw, PRODUCT_HEADER_ALIASES.sales_tax_rate) : unifiedTaxRaw;
+  const salesTaxRes = cleanCellString(salesTaxRaw) === "" ? { ok: true, value: 12 } : parseImportNumber(salesTaxRaw, numberFormat);
+  if (!salesTaxRes.ok) pushIssue("sales_tax_rate", "INVALID_NUMBER", salesTaxRes.reason);
+  else if (salesTaxRes.value < 0 || salesTaxRes.value > 100) {
+    pushIssue("sales_tax_rate", "OUT_OF_RANGE", "sales_tax_rate harus di antara 0 dan 100.");
+  } else if (Math.abs(salesTaxRes.value * 100 - Math.round(salesTaxRes.value * 100)) > 1e-6) {
+    pushIssue("sales_tax_rate", "TOO_MANY_DECIMALS", "sales_tax_rate maksimal 2 angka desimal (NUMERIC(5,2)).");
+  }
+  const purchaseTaxRaw = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.purchase_tax_rate)) !== "" ? getField(raw, PRODUCT_HEADER_ALIASES.purchase_tax_rate) : unifiedTaxRaw;
+  const purchaseTaxRes = cleanCellString(purchaseTaxRaw) === "" ? { ok: true, value: 12 } : parseImportNumber(purchaseTaxRaw, numberFormat);
+  if (!purchaseTaxRes.ok) pushIssue("purchase_tax_rate", "INVALID_NUMBER", purchaseTaxRes.reason);
+  else if (purchaseTaxRes.value < 0 || purchaseTaxRes.value > 100) {
+    pushIssue("purchase_tax_rate", "OUT_OF_RANGE", "purchase_tax_rate harus di antara 0 dan 100.");
+  } else if (Math.abs(purchaseTaxRes.value * 100 - Math.round(purchaseTaxRes.value * 100)) > 1e-6) {
+    pushIssue("purchase_tax_rate", "TOO_MANY_DECIMALS", "purchase_tax_rate maksimal 2 angka desimal (NUMERIC(5,2)).");
+  }
+  const checkOptionalText = (field, aliases, maxLen) => {
+    const val = cleanCellString(getField(raw, aliases));
+    if (!val) return null;
+    if (val.length > maxLen) {
+      pushIssue(field, "TOO_LONG", `${field} maksimal ${maxLen} karakter.`);
+      return null;
+    }
+    const fc = checkTextFormulaInjection(val);
+    if (!fc.ok) {
+      pushIssue(field, "FORMULA_INJECTION", fc.reason);
+      return null;
+    }
+    return val;
+  };
+  const barcode = checkOptionalText("barcode", PRODUCT_HEADER_ALIASES.barcode, 80);
+  const tags = checkOptionalText("tags", PRODUCT_HEADER_ALIASES.tags, 300);
+  const internalNotes = checkOptionalText(
+    "internal_notes",
+    PRODUCT_HEADER_ALIASES.internal_notes,
+    2e3
+  );
+  checkOptionalText("bpom_reg_number", PRODUCT_HEADER_ALIASES.bpom_reg_number, 80);
+  if (issues.length > 0 || !category || !ownership || !productType || !uom) {
+    return { ok: false, issues, warnings };
+  }
+  return {
+    ok: true,
+    issues: [],
+    warnings,
+    data: {
+      rowNumber,
+      externalId,
+      sku,
+      name,
+      category,
+      ownership,
+      ownerPartnerExternalId: ownerPartnerExternalId || null,
+      uom,
+      unitCost: resolvedUnitCost,
+      salePrice: resolvedSalePrice,
+      minStock: minStockRes.ok ? Math.round(minStockRes.value * 100) / 100 : 0,
+      productType,
+      requiresLot,
+      shelfLifeDays,
+      trackInventory: productType !== "service" && requiresLot,
+      canSell: canSellRes.ok ? canSellRes.value : true,
+      canPurchase: canPurchaseRes.ok ? canPurchaseRes.value : true,
+      salesTaxRate: salesTaxRes.ok ? Math.round(salesTaxRes.value * 100) / 100 : 12,
+      purchaseTaxRate: purchaseTaxRes.ok ? Math.round(purchaseTaxRes.value * 100) / 100 : 12,
+      barcode,
+      tags,
+      internalNotes,
+      isShared: Boolean(options?.shareToAllCompanies),
+      roundedCost
+    }
+  };
+}
+function findBlockingNewerBatch(target, newerCandidatesNewestFirst) {
+  const targetIdSet = new Set(target.targetIds);
+  const targetExtSet = new Set((target.targetExternalIds || []).filter(Boolean));
+  for (const cand of newerCandidatesNewestFirst) {
+    if (cand.id === target.id) continue;
+    if (cand.companyId !== target.companyId) continue;
+    if (cand.entityType !== target.entityType) continue;
+    if (String(cand.status || "").toLowerCase() === "rolled_back") continue;
+    if (Array.isArray(cand.touchedIds)) {
+      if (cand.touchedIds.some((id) => targetIdSet.has(id))) {
+        return {
+          batchCode: cand.batchCode,
+          reason: "overlap_id",
+          message: `Rollback ditolak: ada batch lebih baru yang mengubah baris yang sama. Batalkan batch ${cand.batchCode} lebih dulu.`
+        };
+      }
+      if (Array.isArray(cand.touchedExternalIds) && cand.touchedExternalIds.some((ext) => ext && targetExtSet.has(ext))) {
+        return {
+          batchCode: cand.batchCode,
+          reason: "overlap_external_id",
+          message: `Rollback ditolak: ada batch lebih baru yang mengubah baris yang sama. Batalkan batch ${cand.batchCode} lebih dulu.`
+        };
+      }
+      continue;
+    }
+    if (cand.updatedCount > 0 && (targetIdSet.size > 0 || targetExtSet.size > 0)) {
+      return {
+        batchCode: cand.batchCode,
+        reason: "legacy_untracked_update",
+        message: `Rollback ditolak: batch lebih baru tidak memiliki daftar baris terdampak lengkap. Batalkan batch ${cand.batchCode} lebih dulu.`
+      };
+    }
+  }
+  return null;
+}
+function getProductSkuLookupScope(shareToAllCompanies) {
+  return shareToAllCompanies ? "all_companies" : "active_company_or_shared";
+}
+function isSharedProductRecord(candidate) {
+  return Boolean(candidate.isShared) || candidate.companyId === null;
+}
+function evaluateProductSkuConflict(params) {
+  const otherMatches = params.candidates.filter(
+    (c) => !params.matchExtId || c.id !== params.matchExtId
+  );
+  if (otherMatches.length === 0) {
+    return { kind: "none" };
+  }
+  const sharedMatch = otherMatches.find((c) => isSharedProductRecord(c));
+  if (sharedMatch) {
+    return {
+      kind: "error",
+      candidate: sharedMatch,
+      code: "SKU_ALREADY_EXISTS",
+      message: `SKU "${params.sku}" sudah dipakai produk bersama (#${sharedMatch.id}: ${sharedMatch.name}, milik semua perusahaan). Produk bersama tidak dapat ditimpa atau diduplikasi oleh impor.`
+    };
+  }
+  if (params.shareToAllCompanies) {
+    const otherCompanyMatch = otherMatches.find((c) => c.companyId !== params.activeCompanyId);
+    const conflict = otherCompanyMatch || otherMatches[0];
+    if (otherCompanyMatch) {
+      return {
+        kind: "error",
+        candidate: conflict,
+        code: "SKU_ALREADY_EXISTS",
+        message: `SKU "${params.sku}" sudah dipakai produk lain (#${conflict.id}: ${conflict.name}) di perusahaan lain (company_id #${conflict.companyId}). Saat opsi "Share across all companies" aktif, SKU harus unik di semua perusahaan.`
+      };
+    }
+    return {
+      kind: "error",
+      candidate: conflict,
+      code: "SKU_ALREADY_EXISTS",
+      message: `SKU "${params.sku}" sudah dipakai produk lain (#${conflict.id}: ${conflict.name}) di perusahaan ini. Saat opsi "Share across all companies" aktif, SKU tidak boleh bertabrakan dengan produk yang sudah ada.`
+    };
+  }
+  const activeCompanyMatch = otherMatches.find((c) => c.companyId === params.activeCompanyId);
+  if (!activeCompanyMatch) {
+    return { kind: "none" };
+  }
+  if (params.matchExtId) {
+    return {
+      kind: "error",
+      candidate: activeCompanyMatch,
+      code: "SKU_ALREADY_EXISTS",
+      message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`
+    };
+  }
+  if (!params.externalId) {
+    return { kind: "allow_fallback", candidate: activeCompanyMatch };
+  }
+  if (params.allowSkuFallback) {
+    return { kind: "allow_fallback", candidate: activeCompanyMatch };
+  }
+  return {
+    kind: "error",
+    candidate: activeCompanyMatch,
+    code: "SKU_ALREADY_EXISTS",
+    message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`
+  };
+}
+function normalizeBomOption(raw, allowed) {
+  const collapsed = raw.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!collapsed) return null;
+  for (const option of allowed) {
+    if (option.toLowerCase() === collapsed) {
+      return option;
+    }
+  }
+  return null;
+}
+function summarizeBomDosageForms(dosageForms) {
+  const counts = {};
+  for (const raw of dosageForms) {
+    const label = raw.trim();
+    if (!label) continue;
+    counts[label] = (counts[label] || 0) + 1;
+  }
+  const ordered = {};
+  for (const opt of BOM_DOSAGE_FORM_OPTIONS) {
+    if (counts[opt]) {
+      ordered[opt] = counts[opt];
+      delete counts[opt];
+    }
+  }
+  for (const key of Object.keys(counts).sort((a, b) => a.localeCompare(b))) {
+    ordered[key] = counts[key];
+  }
+  return ordered;
+}
+var BRACKET_SKU_RE = /^\[([^\]]+)\]/;
+function extractSkuFromBracketRef(raw) {
+  const s = cleanCellString(raw);
+  if (!s) {
+    return { ok: false, reason: "referensi produk tanpa kode SKU" };
+  }
+  const match = BRACKET_SKU_RE.exec(s);
+  const sku = match?.[1]?.trim() || "";
+  if (!sku) {
+    return {
+      ok: false,
+      reason: `referensi produk tanpa kode SKU: "${s}" (gunakan format "[SKU] Nama").`
+    };
+  }
+  return { ok: true, sku, label: s };
+}
+function groupRawBomRows(rawRows) {
+  const grouped = [];
+  let current = null;
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i] || {};
+    const rowNumber = i + 2;
+    const externalId = cleanCellString(getField(row, BOM_HEADER_ALIASES.external_id));
+    const productRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.product_ref));
+    const qty = cleanCellString(getField(row, BOM_HEADER_ALIASES.qty));
+    const uom = cleanCellString(getField(row, BOM_HEADER_ALIASES.uom));
+    const type = cleanCellString(getField(row, BOM_HEADER_ALIASES.type));
+    const dosageForm = cleanCellString(getField(row, BOM_HEADER_ALIASES.dosage_form));
+    const bpomStatus = cleanCellString(getField(row, BOM_HEADER_ALIASES.bpom_status));
+    const componentRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_product_ref));
+    const lineQty = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_qty));
+    const lineUom = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_uom));
+    const hasBomHeader = Boolean(externalId || productRef || qty || uom || type);
+    const hasLine = Boolean(componentRef || lineQty || lineUom);
+    if (!hasBomHeader && !hasLine) {
+      continue;
+    }
+    if (hasBomHeader) {
+      current = {
+        rowNumber,
+        externalId,
+        productRef,
+        qty,
+        uom,
+        type,
+        dosageForm: dosageForm || void 0,
+        bpomStatus: bpomStatus || void 0,
+        lines: []
+      };
+      if (hasLine) {
+        current.lines.push({ rowNumber, componentRef, qty: lineQty, uom: lineUom });
+      }
+      grouped.push(current);
+      continue;
+    }
+    if (current) {
+      current.lines.push({ rowNumber, componentRef, qty: lineQty, uom: lineUom });
+    } else {
+      grouped.push({
+        rowNumber,
+        externalId: "",
+        productRef: "",
+        qty: "",
+        uom: "",
+        type: "",
+        lines: [{ rowNumber, componentRef, qty: lineQty, uom: lineUom }],
+        orphanContinuation: true
+      });
+    }
+  }
+  return grouped;
+}
+function hasMoreDecimalsThan(num2, maxDecimals) {
+  const factor = Math.pow(10, maxDecimals);
+  return Math.abs(num2 * factor - Math.round(num2 * factor)) > 1e-6;
+}
+function validateBomImportObject(raw, options) {
+  const issues = [];
+  const numberFormat = options?.numberFormat || "en-US";
+  const rowNumber = Number.isFinite(raw?.rowNumber) && raw.rowNumber > 0 ? Math.floor(raw.rowNumber) : 2;
+  const externalId = cleanCellString(raw?.externalId);
+  const pushIssue = (field, code, message, issueRow = rowNumber) => {
+    issues.push({ row: issueRow, externalId, field, code, message });
+  };
+  if (raw?.orphanContinuation) {
+    pushIssue(
+      "product_tmpl_id",
+      "ORPHAN_COMPONENT_ROW",
+      "Baris komponen ditemukan sebelum ada baris header BoM di atasnya."
+    );
+    return { ok: false, issues };
+  }
+  if (!externalId) {
+    pushIssue("id", "EXTERNAL_ID_REQUIRED", "External ID (id) BoM wajib diisi.");
+  } else if (externalId.length > 120) {
+    pushIssue("id", "TOO_LONG", "External ID maksimal 120 karakter.");
+  } else {
+    const fc = checkTextFormulaInjection(externalId);
+    if (!fc.ok) pushIssue("id", "FORMULA_INJECTION", fc.reason);
+  }
+  const productRef = cleanCellString(raw?.productRef);
+  let productSku = "";
+  const prodExtract = extractSkuFromBracketRef(productRef);
+  if (!prodExtract.ok) {
+    pushIssue("product_tmpl_id", "MISSING_PRODUCT_SKU", prodExtract.reason);
+  } else {
+    const fcRef = checkTextFormulaInjection(productRef);
+    const fcSku = checkTextFormulaInjection(prodExtract.sku);
+    if (!fcRef.ok) pushIssue("product_tmpl_id", "FORMULA_INJECTION", fcRef.reason);
+    else if (!fcSku.ok) pushIssue("product_tmpl_id", "FORMULA_INJECTION", fcSku.reason);
+    else productSku = prodExtract.sku;
+  }
+  const rawQtyStr = cleanCellString(raw?.qty);
+  let qty = 0;
+  if (!rawQtyStr) {
+    pushIssue("product_qty", "REQUIRED", "Kuantitas BoM (product_qty) wajib diisi dan > 0.");
+  } else {
+    const qtyRes = parseImportNumber(rawQtyStr, numberFormat);
+    if (!qtyRes.ok) {
+      pushIssue("product_qty", "INVALID_NUMBER", qtyRes.reason);
+    } else {
+      const cleaned = cleanFloatNoise(qtyRes.value);
+      if (cleaned <= 0) {
+        pushIssue("product_qty", "NON_POSITIVE", "Kuantitas BoM (product_qty) harus lebih dari 0.");
+      } else if (hasMoreDecimalsThan(cleaned, 2)) {
+        pushIssue(
+          "product_qty",
+          "TOO_MANY_DECIMALS",
+          "Kuantitas BoM (product_qty) maksimal 2 angka desimal (NUMERIC(12,2))."
+        );
+      } else {
+        qty = Math.round(cleaned * 100) / 100;
+      }
+    }
+  }
+  const rawUomStr = cleanCellString(raw?.uom);
+  const uom = normalizeImportUom(rawUomStr);
+  if (!rawUomStr) {
+    pushIssue("product_uom_id", "INVALID_UOM", "Satuan BoM (product_uom_id) wajib diisi.");
+  } else {
+    const fc = checkTextFormulaInjection(rawUomStr);
+    if (!fc.ok) pushIssue("product_uom_id", "FORMULA_INJECTION", fc.reason);
+    else if (!uom) {
+      pushIssue(
+        "product_uom_id",
+        "INVALID_UOM",
+        `Satuan BoM "${rawUomStr}" tidak dikenali dalam kamus UoM.`
+      );
+    }
+  }
+  const rawTypeStr = cleanCellString(raw?.type).replace(/\s+/g, " ");
+  const typeNorm = rawTypeStr.toLowerCase();
+  let bomType = null;
+  if (!typeNorm || typeNorm === "manufacture this product" || typeNorm === "manufacture" || typeNorm === "normal" || typeNorm === "produksi") {
+    bomType = "manufacture";
+  } else if (typeNorm === "kit" || typeNorm === "phantom") {
+    bomType = "kit";
+  } else if (typeNorm === "subcontracting" || typeNorm === "subcontract" || typeNorm === "subkontrak") {
+    pushIssue("type", "SUBCONTRACT_NOT_SUPPORTED", "subkontrak belum didukung impor.");
+  } else {
+    pushIssue(
+      "type",
+      "INVALID_ENUM",
+      `Tipe BoM "${rawTypeStr}" tidak valid (gunakan "Manufacture this product" atau "Kit").`
+    );
+  }
+  const rawDosageFromFile = cleanCellString(raw?.dosageForm);
+  const dosageFormFromFile = Boolean(rawDosageFromFile);
+  let dosageForm = null;
+  if (dosageFormFromFile) {
+    const fc = checkTextFormulaInjection(rawDosageFromFile);
+    if (!fc.ok) {
+      pushIssue("dosage_form", "FORMULA_INJECTION", fc.reason);
+    } else {
+      dosageForm = normalizeBomOption(rawDosageFromFile, BOM_DOSAGE_FORM_OPTIONS);
+      if (!dosageForm) {
+        pushIssue(
+          "dosage_form",
+          "INVALID_ENUM",
+          `Bentuk sediaan "${rawDosageFromFile}" tidak valid (pilihan yang sah: ${BOM_DOSAGE_FORM_OPTIONS.join(", ")}).`
+        );
+      }
+    }
+  } else {
+    const requestedDosage = cleanCellString(options?.dosageForm) || BOM_DEFAULT_DOSAGE_FORM;
+    dosageForm = normalizeBomOption(requestedDosage, BOM_DOSAGE_FORM_OPTIONS);
+    if (!dosageForm) {
+      pushIssue(
+        "dosage_form",
+        "INVALID_ENUM",
+        `Bentuk sediaan "${requestedDosage}" tidak valid (pilihan yang sah: ${BOM_DOSAGE_FORM_OPTIONS.join(", ")}).`
+      );
+    }
+  }
+  const rawBpomFromFile = cleanCellString(raw?.bpomStatus);
+  const bpomStatusFromFile = Boolean(rawBpomFromFile);
+  let bpomStatus = null;
+  if (bpomStatusFromFile) {
+    const fc = checkTextFormulaInjection(rawBpomFromFile);
+    if (!fc.ok) {
+      pushIssue("bpom_status", "FORMULA_INJECTION", fc.reason);
+    } else {
+      bpomStatus = normalizeBomOption(rawBpomFromFile, BOM_BPOM_STATUS_OPTIONS);
+      if (!bpomStatus) {
+        pushIssue(
+          "bpom_status",
+          "INVALID_ENUM",
+          `Status BPOM "${rawBpomFromFile}" tidak valid (pilihan yang sah: ${BOM_BPOM_STATUS_OPTIONS.join(", ")}).`
+        );
+      }
+    }
+  } else {
+    const requestedBpom = cleanCellString(options?.bpomStatus) || BOM_DEFAULT_BPOM_STATUS;
+    bpomStatus = normalizeBomOption(requestedBpom, BOM_BPOM_STATUS_OPTIONS);
+    if (!bpomStatus) {
+      pushIssue(
+        "bpom_status",
+        "INVALID_ENUM",
+        `Status BPOM "${requestedBpom}" tidak valid (pilihan yang sah: ${BOM_BPOM_STATUS_OPTIONS.join(", ")}).`
+      );
+    }
+  }
+  const rawLines = Array.isArray(raw?.lines) ? raw.lines : [];
+  const normalizedLines = [];
+  const seenCompSkus = /* @__PURE__ */ new Set();
+  if (rawLines.length === 0) {
+    pushIssue(
+      "bom_line_ids/product_id",
+      "NO_COMPONENTS",
+      "BoM wajib memiliki minimal 1 baris komponen."
+    );
+  } else {
+    for (const line of rawLines) {
+      const lineRow = Number.isFinite(line?.rowNumber) && line.rowNumber > 0 ? Math.floor(line.rowNumber) : rowNumber;
+      const compRef = cleanCellString(line?.componentRef);
+      let compSku = "";
+      const compExtract = extractSkuFromBracketRef(compRef);
+      if (!compExtract.ok) {
+        pushIssue("bom_line_ids/product_id", "MISSING_COMPONENT_SKU", compExtract.reason, lineRow);
+      } else {
+        const fcCompRef = checkTextFormulaInjection(compRef);
+        const fcCompSku = checkTextFormulaInjection(compExtract.sku);
+        if (!fcCompRef.ok) pushIssue("bom_line_ids/product_id", "FORMULA_INJECTION", fcCompRef.reason, lineRow);
+        else if (!fcCompSku.ok) pushIssue("bom_line_ids/product_id", "FORMULA_INJECTION", fcCompSku.reason, lineRow);
+        else {
+          compSku = compExtract.sku;
+          const lowerComp = compSku.toLowerCase();
+          if (productSku && lowerComp === productSku.toLowerCase()) {
+            pushIssue(
+              "bom_line_ids/product_id",
+              "SELF_COMPONENT",
+              `Komponen "${compSku}" tidak boleh sama dengan produk jadi BoM.`,
+              lineRow
+            );
+          } else if (seenCompSkus.has(lowerComp)) {
+            pushIssue(
+              "bom_line_ids/product_id",
+              "DUPLICATE_COMPONENT",
+              `Komponen SKU "${compSku}" duplikat di dalam satu BoM.`,
+              lineRow
+            );
+          } else {
+            seenCompSkus.add(lowerComp);
+          }
+        }
+      }
+      const rawLineQty = cleanCellString(line?.qty);
+      let lineQtyNum = 0;
+      if (!rawLineQty) {
+        pushIssue(
+          "bom_line_ids/product_qty",
+          "REQUIRED",
+          "Kuantitas komponen (bom_line_ids/product_qty) wajib diisi dan > 0.",
+          lineRow
+        );
+      } else {
+        const lqRes = parseImportNumber(rawLineQty, numberFormat);
+        if (!lqRes.ok) {
+          pushIssue("bom_line_ids/product_qty", "INVALID_NUMBER", lqRes.reason, lineRow);
+        } else {
+          const cleaned = cleanFloatNoise(lqRes.value);
+          if (cleaned <= 0) {
+            pushIssue(
+              "bom_line_ids/product_qty",
+              "NON_POSITIVE",
+              "Kuantitas komponen harus lebih dari 0.",
+              lineRow
+            );
+          } else if (hasMoreDecimalsThan(cleaned, 3)) {
+            pushIssue(
+              "bom_line_ids/product_qty",
+              "TOO_MANY_DECIMALS",
+              "Kuantitas komponen maksimal 3 angka desimal (NUMERIC(12,3)).",
+              lineRow
+            );
+          } else {
+            lineQtyNum = Math.round(cleaned * 1e3) / 1e3;
+          }
+        }
+      }
+      const rawLineUom = cleanCellString(line?.uom);
+      const lineUom = normalizeImportUom(rawLineUom);
+      if (!rawLineUom) {
+        pushIssue(
+          "bom_line_ids/product_uom_id",
+          "INVALID_UOM",
+          "Satuan komponen (bom_line_ids/product_uom_id) wajib diisi.",
+          lineRow
+        );
+      } else {
+        const fc = checkTextFormulaInjection(rawLineUom);
+        if (!fc.ok) pushIssue("bom_line_ids/product_uom_id", "FORMULA_INJECTION", fc.reason, lineRow);
+        else if (!lineUom) {
+          pushIssue(
+            "bom_line_ids/product_uom_id",
+            "INVALID_UOM",
+            `Satuan komponen "${rawLineUom}" tidak dikenali dalam kamus UoM.`,
+            lineRow
+          );
+        }
+      }
+      if (compSku && lineQtyNum > 0 && lineUom) {
+        normalizedLines.push({
+          rowNumber: lineRow,
+          componentRef: compRef,
+          componentSku: compSku,
+          qty: lineQtyNum,
+          uom: lineUom
+        });
+      }
+    }
+  }
+  if (issues.length > 0 || !productSku || !uom || !bomType || !dosageForm || !bpomStatus) {
+    return { ok: false, issues };
+  }
+  return {
+    ok: true,
+    issues: [],
+    data: {
+      rowNumber,
+      externalId,
+      productRef,
+      productSku,
+      qty,
+      uom,
+      bomType,
+      dosageForm,
+      dosageFormFromFile,
+      bpomStatus,
+      bpomStatusFromFile,
+      lines: normalizedLines,
+      isShared: Boolean(options?.shareToAllCompanies)
+    }
+  };
+}
+function normalizedUomMatchesProduct(importUom, erpUom) {
+  const imp = normalizeImportUom(importUom) || importUom.trim().toLowerCase();
+  const erp = normalizeImportUom(erpUom) || erpUom.trim().toLowerCase();
+  return imp === erp;
+}
+function allocateBomCode(sku, usedCodesLower) {
+  const base = `BOM-${sku.trim().toUpperCase()}`;
+  if (!usedCodesLower.has(base.toLowerCase())) return base;
+  let seq = 2;
+  while (usedCodesLower.has(`${base}-${seq}`.toLowerCase())) {
+    seq++;
+  }
+  return `${base}-${seq}`;
+}
+function buildCsvTemplateString(entity) {
+  if (entity === "partners") {
+    const header2 = PARTNER_TEMPLATE_HEADERS.join(",");
+    const example2 = [
+      "__export__.res_partner_101_abcd1234",
+      '"PT Contoh Mitra Herbal"',
+      "client",
+      "+6281234567890",
+      "info@contohmitra.co.id",
+      "Jakarta",
+      '"Jl. Industri Raya No. 10"',
+      "01.234.567.8-901.000",
+      "TR",
+      '"Contoh baris - hapus sebelum impor"'
+    ].join(",");
+    return `\uFEFF${header2}
+${example2}
+`;
+  }
+  if (entity === "boms") {
+    const header2 = BOM_TEMPLATE_HEADERS.join(",");
+    const row1 = [
+      "__export__.mrp_bom_9001_contoh01",
+      '"[CONTOH-FG-001] Kapsul Herbal Fiktif 500mg"',
+      "10.0",
+      "Pcs",
+      "Manufacture this product",
+      "",
+      "",
+      '"[CONTOH-BB-001] Ekstrak Kunyit Fiktif"',
+      "500.0",
+      "g"
+    ].join(",");
+    const row2 = [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      '"[CONTOH-BK-001] Botol HDPE 100ml Fiktif"',
+      "10.0",
+      "Pcs"
+    ].join(",");
+    const row3 = [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      '"[CONTOH-BK-002] Stiker Label Fiktif"',
+      "10.0",
+      "Pcs"
+    ].join(",");
+    return `\uFEFF${header2}
+${row1}
+${row2}
+${row3}
+`;
+  }
+  const header = PRODUCT_TEMPLATE_HEADERS.join(",");
+  const example = [
+    "__export__.product_template_9999_contoh01",
+    "CONTOH-FG-001",
+    '"CONTOH - Kapsul Herbal Fiktif 500mg"',
+    "Storable Product",
+    '"All / Saleable / Produk Jadi"',
+    "factory",
+    "",
+    "Unit(s)",
+    "45000.0",
+    "25000",
+    "IDR",
+    "100",
+    "By Lots",
+    "",
+    "true",
+    "true",
+    "11.00",
+    "11.00",
+    "8990000000001",
+    "contoh,herbal",
+    '"CONTOH BARIS FIKTIF - hapus atau ganti sebelum impor"'
+  ].join(",");
+  return `\uFEFF${header}
+${example}
+`;
+}
+
+// src/server/workspaceLite.ts
 var WORKSPACE_PAGE_SIZE_DEFAULT = 30;
 var WORKSPACE_PAGE_SIZE_OPTIONS = [30, 50, 100];
 var WORKSPACE_MAX_PAGE_SIZE = 100;
 var PRODUCT_BULK_MAX_IDS = 5e3;
+var BOM_LIST_PAGE_SIZE = 80;
+var BOM_BULK_MAX_IDS = 5e3;
 var WORKSPACE_MAX_OFFSET = 5e5;
 var WORKSPACE_MAX_QUERY_LEN = 100;
 var WORKSPACE_SHELL_TABLES = [
@@ -32007,6 +33462,218 @@ function formatProductDeleteBlockedMessage(blocked) {
   const preview = blocked.slice(0, 5).map((item) => `[${item.sku}] ${item.name} (${item.usedBy.join(", ")})`).join("; ");
   const extra = blocked.length > 5 ? ` dan ${blocked.length - 5} produk lainnya` : "";
   return `${blocked.length} produk tidak dapat dihapus karena masih digunakan di transaksi/dokumen: ${preview}${extra}. Gunakan fitur Arsipkan sebagai gantinya.`;
+}
+var VALID_BOM_STATUS_FILTERS = /* @__PURE__ */ new Set(["active", "draft", "archived"]);
+var VALID_BOM_TYPE_FILTERS = /* @__PURE__ */ new Set(["manufacture", "kit", "subcontract"]);
+var VALID_BOM_GROUP_BY = /* @__PURE__ */ new Set([
+  "product_category",
+  "bom_type",
+  "dosage_form",
+  "bpom_status"
+]);
+function canonicalOptionMap(options) {
+  const map = /* @__PURE__ */ new Map();
+  for (const opt of options) map.set(opt.toLowerCase(), opt);
+  return map;
+}
+var BOM_DOSAGE_CANONICAL = canonicalOptionMap(BOM_DOSAGE_FORM_OPTIONS);
+var BOM_BPOM_CANONICAL = canonicalOptionMap(BOM_BPOM_STATUS_OPTIONS);
+function pushCanonicalCsv(raw, map, target) {
+  for (const part of raw.split(",")) {
+    const key = part.trim().replace(/\s+/g, " ").toLowerCase();
+    const match = map.get(key);
+    if (match) target.add(match);
+  }
+}
+function parseBomListParams(query) {
+  const rawSearch = typeof query.search === "string" && query.search.trim() ? query.search : typeof query.q === "string" ? query.q : "";
+  const search = rawSearch.trim().slice(0, WORKSPACE_MAX_QUERY_LEN);
+  const rawPageSize = query.pageSize !== void 0 && query.pageSize !== "" ? query.pageSize : query.limit;
+  let pageSize = BOM_LIST_PAGE_SIZE;
+  if (rawPageSize !== void 0 && rawPageSize !== null && rawPageSize !== "") {
+    const num2 = Number(rawPageSize);
+    if (Number.isFinite(num2) && Math.trunc(num2) >= 1) {
+      pageSize = Math.min(WORKSPACE_MAX_PAGE_SIZE, Math.trunc(num2));
+    }
+  }
+  let page = 1;
+  let offset = 0;
+  if (query.page !== void 0 && query.page !== null && query.page !== "") {
+    const rawPage = Number(query.page);
+    if (Number.isFinite(rawPage) && Math.trunc(rawPage) >= 1) {
+      page = Math.trunc(rawPage);
+      offset = Math.min(WORKSPACE_MAX_OFFSET, (page - 1) * pageSize);
+    }
+  } else if (query.offset !== void 0 && query.offset !== null && query.offset !== "") {
+    const rawOffset = Number(query.offset);
+    if (Number.isFinite(rawOffset) && rawOffset >= 0) {
+      offset = Math.min(WORKSPACE_MAX_OFFSET, Math.trunc(rawOffset));
+      page = Math.floor(offset / pageSize) + 1;
+    }
+  }
+  const statuses = /* @__PURE__ */ new Set();
+  const bomTypes = /* @__PURE__ */ new Set();
+  const dosageForms = /* @__PURE__ */ new Set();
+  const bpomStatuses = /* @__PURE__ */ new Set();
+  if (typeof query.filter === "string" && query.filter.trim()) {
+    for (const tokenRaw of query.filter.split(",")) {
+      const token = tokenRaw.trim();
+      const lower = token.toLowerCase();
+      if (VALID_BOM_STATUS_FILTERS.has(lower)) {
+        statuses.add(lower);
+      } else if (lower.startsWith("type_")) {
+        const tVal = lower.slice(5);
+        if (VALID_BOM_TYPE_FILTERS.has(tVal)) bomTypes.add(tVal);
+      } else if (lower.startsWith("dosage_")) {
+        const dMatch = BOM_DOSAGE_CANONICAL.get(token.slice(7).trim().replace(/\s+/g, " ").toLowerCase());
+        if (dMatch) dosageForms.add(dMatch);
+      } else if (lower.startsWith("bpom_")) {
+        const bMatch = BOM_BPOM_CANONICAL.get(token.slice(5).trim().replace(/\s+/g, " ").toLowerCase());
+        if (bMatch) bpomStatuses.add(bMatch);
+      }
+    }
+  }
+  if (typeof query.status === "string" && query.status.trim()) {
+    for (const part of query.status.split(",")) {
+      const v = part.trim().toLowerCase();
+      if (VALID_BOM_STATUS_FILTERS.has(v)) statuses.add(v);
+    }
+  }
+  if (typeof query.bomType === "string" && query.bomType.trim()) {
+    for (const part of query.bomType.split(",")) {
+      const v = part.trim().toLowerCase();
+      if (VALID_BOM_TYPE_FILTERS.has(v)) bomTypes.add(v);
+    }
+  }
+  if (typeof query.dosageForm === "string" && query.dosageForm.trim()) {
+    pushCanonicalCsv(query.dosageForm, BOM_DOSAGE_CANONICAL, dosageForms);
+  }
+  if (typeof query.bpomStatus === "string" && query.bpomStatus.trim()) {
+    pushCanonicalCsv(query.bpomStatus, BOM_BPOM_CANONICAL, bpomStatuses);
+  }
+  const rawGroupBy = typeof query.groupBy === "string" ? query.groupBy.trim().toLowerCase() : "";
+  const groupBy = VALID_BOM_GROUP_BY.has(rawGroupBy) ? rawGroupBy : "";
+  const activeOnly = parseBoolParam2(query.activeOnly);
+  const rawProdId = Number(query.productId);
+  const productId = Number.isInteger(rawProdId) && rawProdId > 0 ? rawProdId : null;
+  return {
+    search,
+    page,
+    pageSize,
+    limit: pageSize,
+    offset,
+    statuses: Array.from(statuses),
+    bomTypes: Array.from(bomTypes),
+    dosageForms: Array.from(dosageForms),
+    bpomStatuses: Array.from(bpomStatuses),
+    groupBy,
+    activeOnly,
+    productId
+  };
+}
+function evaluateBomDeleteBlockedItems(targetBoms, referenceHits) {
+  const refsByBom = /* @__PURE__ */ new Map();
+  for (const hit of referenceHits) {
+    if (!Number.isInteger(hit.bomId) || hit.bomId <= 0 || !hit.docLabel) continue;
+    let set = refsByBom.get(hit.bomId);
+    if (!set) {
+      set = /* @__PURE__ */ new Set();
+      refsByBom.set(hit.bomId, set);
+    }
+    set.add(hit.docLabel);
+  }
+  const blocked = [];
+  for (const b of targetBoms) {
+    const used = refsByBom.get(b.id);
+    if (used && used.size > 0) {
+      blocked.push({
+        bomId: b.id,
+        code: b.code,
+        productName: b.productName,
+        usedBy: Array.from(used)
+      });
+    }
+  }
+  return blocked;
+}
+function formatBomDeleteBlockedMessage(blocked) {
+  if (blocked.length === 0) return "";
+  if (blocked.length === 1) {
+    const item = blocked[0];
+    return `BoM ${item.code} (${item.productName}) tidak dapat dihapus karena masih digunakan di: ${item.usedBy.join(", ")}. Gunakan fitur Arsipkan sebagai gantinya.`;
+  }
+  const preview = blocked.slice(0, 5).map((item) => `${item.code} (${item.usedBy.join(", ")})`).join("; ");
+  const extra = blocked.length > 5 ? ` dan ${blocked.length - 5} BoM lainnya` : "";
+  return `${blocked.length} BoM tidak dapat dihapus karena masih digunakan di transaksi/dokumen: ${preview}${extra}. Gunakan fitur Arsipkan sebagai gantinya.`;
+}
+function csvEscapeCell(val) {
+  const s = val === null || val === void 0 ? "" : String(val);
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+function formatBomTypeForOdooExport(bomType) {
+  const lower = String(bomType || "manufacture").trim().toLowerCase();
+  if (lower === "kit" || lower === "phantom") return "Kit";
+  if (lower === "subcontract" || lower === "subcontracting") return "Subcontracting";
+  return "Manufacture this product";
+}
+function formatBomExportCsv(rows) {
+  const linesOut = [BOM_TEMPLATE_HEADERS.map(csvEscapeCell).join(",")];
+  for (const bom of rows) {
+    const extId = bom.externalId && bom.externalId.trim() || bom.code;
+    const productRef = `[${bom.productSku}] ${bom.productName}`;
+    const qtyNum = Number(bom.batchSize);
+    const qtyStr = Number.isFinite(qtyNum) ? String(qtyNum) : String(bom.batchSize || "");
+    const typeLabel = formatBomTypeForOdooExport(bom.bomType);
+    const comps = bom.lines || [];
+    if (comps.length === 0) {
+      linesOut.push(
+        [
+          extId,
+          productRef,
+          qtyStr,
+          bom.uom,
+          typeLabel,
+          bom.dosageForm,
+          bom.bpomStatus,
+          "",
+          "",
+          ""
+        ].map(csvEscapeCell).join(",")
+      );
+      continue;
+    }
+    for (let i = 0; i < comps.length; i++) {
+      const comp = comps[i];
+      const compRef = `[${comp.componentSku}] ${comp.componentName}`;
+      const compQtyNum = Number(comp.qtyPerBatch);
+      const compQtyStr = Number.isFinite(compQtyNum) ? String(compQtyNum) : String(comp.qtyPerBatch || "");
+      if (i === 0) {
+        linesOut.push(
+          [
+            extId,
+            productRef,
+            qtyStr,
+            bom.uom,
+            typeLabel,
+            bom.dosageForm,
+            bom.bpomStatus,
+            compRef,
+            compQtyStr,
+            comp.componentUom
+          ].map(csvEscapeCell).join(",")
+        );
+      } else {
+        linesOut.push(
+          ["", "", "", "", "", "", "", compRef, compQtyStr, comp.componentUom].map(csvEscapeCell).join(",")
+        );
+      }
+    }
+  }
+  return `\uFEFF${linesOut.join("\n")}
+`;
 }
 function buildPaginatedResponse(rows, total, limit, offset, extra) {
   return {
@@ -32606,6 +34273,123 @@ function registerPaginatedListRoutes(app) {
       }
     })
   );
+  const buildBomsFilterConditions = (scope, params) => {
+    const conditions = [
+      (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+      (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true)),
+      (0, import_drizzle_orm16.eq)(products.userId, scope.workspaceUserId),
+      (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(products.isShared, true))
+    ];
+    if (params.productId) {
+      conditions.push((0, import_drizzle_orm16.eq)(boms.productId, params.productId));
+    }
+    if (params.activeOnly) {
+      conditions.push((0, import_drizzle_orm16.eq)(boms.isActive, true));
+    } else if (params.statuses.length === 0) {
+      conditions.push((0, import_drizzle_orm16.ne)(boms.versionStatus, "archived"));
+    } else {
+      const statusConds = [];
+      for (const st of params.statuses) {
+        if (st === "active") {
+          statusConds.push((0, import_drizzle_orm16.and)((0, import_drizzle_orm16.eq)(boms.isActive, true), (0, import_drizzle_orm16.ne)(boms.versionStatus, "archived")));
+        } else if (st === "draft") {
+          statusConds.push((0, import_drizzle_orm16.eq)(boms.versionStatus, "draft"));
+        } else if (st === "archived") {
+          statusConds.push((0, import_drizzle_orm16.eq)(boms.versionStatus, "archived"));
+        }
+      }
+      if (statusConds.length === 1) conditions.push(statusConds[0]);
+      else if (statusConds.length > 1) conditions.push((0, import_drizzle_orm16.or)(...statusConds));
+    }
+    if (params.bomTypes.length === 1) {
+      conditions.push((0, import_drizzle_orm16.eq)(boms.bomType, params.bomTypes[0]));
+    } else if (params.bomTypes.length > 1) {
+      conditions.push((0, import_drizzle_orm16.inArray)(boms.bomType, params.bomTypes));
+    }
+    if (params.dosageForms.length === 1) {
+      conditions.push((0, import_drizzle_orm16.eq)(boms.dosageForm, params.dosageForms[0]));
+    } else if (params.dosageForms.length > 1) {
+      conditions.push((0, import_drizzle_orm16.inArray)(boms.dosageForm, params.dosageForms));
+    }
+    if (params.bpomStatuses.length === 1) {
+      conditions.push((0, import_drizzle_orm16.eq)(boms.bpomStatus, params.bpomStatuses[0]));
+    } else if (params.bpomStatuses.length > 1) {
+      conditions.push((0, import_drizzle_orm16.inArray)(boms.bpomStatus, params.bpomStatuses));
+    }
+    if (params.search.length >= 1) {
+      const contains = `%${escapeLikePattern(params.search)}%`;
+      conditions.push(
+        (0, import_drizzle_orm16.or)(
+          (0, import_drizzle_orm16.ilike)(boms.code, contains),
+          (0, import_drizzle_orm16.ilike)(products.name, contains),
+          (0, import_drizzle_orm16.ilike)(products.sku, contains)
+        )
+      );
+    }
+    return conditions;
+  };
+  const resolveTargetBomsForBulkAction = async (scope, body) => {
+    const selectAll = Boolean(body.selectAll);
+    if (selectAll) {
+      const rawFilters = body.filters && typeof body.filters === "object" ? body.filters : {};
+      const params = parseBomListParams(rawFilters);
+      const whereClause = (0, import_drizzle_orm16.and)(...buildBomsFilterConditions(scope, params));
+      return db.select({
+        id: boms.id,
+        code: boms.code,
+        productName: products.name
+      }).from(boms).innerJoin(products, (0, import_drizzle_orm16.eq)(boms.productId, products.id)).where(whereClause).limit(BOM_BULK_MAX_IDS);
+    }
+    const rawIds = Array.isArray(body.bomIds) ? body.bomIds : [];
+    const ids = Array.from(
+      new Set(
+        rawIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0).slice(0, BOM_BULK_MAX_IDS)
+      )
+    );
+    if (ids.length === 0) return [];
+    return db.select({
+      id: boms.id,
+      code: boms.code,
+      productName: products.name
+    }).from(boms).innerJoin(products, (0, import_drizzle_orm16.eq)(boms.productId, products.id)).where(
+      (0, import_drizzle_orm16.and)(
+        (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+        (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true)),
+        (0, import_drizzle_orm16.inArray)(boms.id, ids)
+      )
+    );
+  };
+  const collectBomReferenceHits = async (tx, bomIds) => {
+    if (bomIds.length === 0) return [];
+    const hits = [];
+    const checks = [
+      {
+        docLabel: "Manufacturing Order",
+        query: () => tx.select({ bomId: manufacturingOrders.bomId }).from(manufacturingOrders).where((0, import_drizzle_orm16.inArray)(manufacturingOrders.bomId, bomIds)).groupBy(manufacturingOrders.bomId)
+      },
+      {
+        docLabel: "Sales Order",
+        query: () => tx.select({ bomId: salesOrders.bomId }).from(salesOrders).where((0, import_drizzle_orm16.inArray)(salesOrders.bomId, bomIds)).groupBy(salesOrders.bomId)
+      },
+      {
+        docLabel: "Sales Order",
+        query: () => tx.select({ bomId: salesOrderLines.bomId }).from(salesOrderLines).where((0, import_drizzle_orm16.inArray)(salesOrderLines.bomId, bomIds)).groupBy(salesOrderLines.bomId)
+      },
+      {
+        docLabel: "Unbuild",
+        query: () => tx.select({ bomId: moUnbuilds.bomId }).from(moUnbuilds).where((0, import_drizzle_orm16.inArray)(moUnbuilds.bomId, bomIds)).groupBy(moUnbuilds.bomId)
+      }
+    ];
+    for (const check of checks) {
+      const rows = await check.query();
+      for (const r of rows) {
+        if (typeof r.bomId === "number" && r.bomId > 0) {
+          hits.push({ bomId: r.bomId, docLabel: check.docLabel });
+        }
+      }
+    }
+    return hits;
+  };
   app.get(
     "/api/boms",
     requireAuth,
@@ -32614,30 +34398,19 @@ function registerPaginatedListRoutes(app) {
     withCompanyContext(async (req, res) => {
       try {
         const scope = getRequestScope2(req);
-        const params = parseListPaginationParams(req.query);
-        const conditions = [
-          (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
-          (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true)),
-          (0, import_drizzle_orm16.eq)(products.userId, scope.workspaceUserId),
-          (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(products.isShared, true))
-        ];
-        if (params.productId) {
-          conditions.push((0, import_drizzle_orm16.eq)(boms.productId, params.productId));
+        const params = parseBomListParams(req.query);
+        const whereClause = (0, import_drizzle_orm16.and)(...buildBomsFilterConditions(scope, params));
+        const orderByCols = [];
+        if (params.groupBy === "product_category") {
+          orderByCols.push((0, import_drizzle_orm16.asc)(products.category));
+        } else if (params.groupBy === "bom_type") {
+          orderByCols.push((0, import_drizzle_orm16.asc)(boms.bomType));
+        } else if (params.groupBy === "dosage_form") {
+          orderByCols.push((0, import_drizzle_orm16.asc)(boms.dosageForm));
+        } else if (params.groupBy === "bpom_status") {
+          orderByCols.push((0, import_drizzle_orm16.asc)(boms.bpomStatus));
         }
-        if (params.activeOnly) {
-          conditions.push((0, import_drizzle_orm16.eq)(boms.isActive, true));
-        }
-        if (params.q.length >= 1) {
-          const contains = `%${escapeLikePattern(params.q)}%`;
-          conditions.push(
-            (0, import_drizzle_orm16.or)(
-              (0, import_drizzle_orm16.ilike)(boms.code, contains),
-              (0, import_drizzle_orm16.ilike)(products.name, contains),
-              (0, import_drizzle_orm16.ilike)(products.sku, contains)
-            )
-          );
-        }
-        const whereClause = (0, import_drizzle_orm16.and)(...conditions);
+        orderByCols.push((0, import_drizzle_orm16.desc)(boms.isActive), (0, import_drizzle_orm16.desc)(boms.id));
         const [rows, totalRows] = await Promise.all([
           db.select({
             id: boms.id,
@@ -32648,6 +34421,7 @@ function registerPaginatedListRoutes(app) {
             productId: boms.productId,
             productName: products.name,
             productSku: products.sku,
+            productCategory: products.category,
             uom: products.uom,
             clientId: boms.clientId,
             batchSize: boms.batchSize,
@@ -32656,15 +34430,229 @@ function registerPaginatedListRoutes(app) {
             bomType: boms.bomType,
             maklonFeePerUnit: boms.maklonFeePerUnit,
             companyId: boms.companyId,
-            isShared: boms.isShared
-          }).from(boms).innerJoin(products, (0, import_drizzle_orm16.eq)(boms.productId, products.id)).where(whereClause).orderBy((0, import_drizzle_orm16.desc)(boms.isActive), (0, import_drizzle_orm16.desc)(boms.id)).limit(params.limit).offset(params.offset),
+            companyName: companies.shortName,
+            companyCode: companies.code,
+            isShared: boms.isShared,
+            externalId: boms.externalId
+          }).from(boms).innerJoin(products, (0, import_drizzle_orm16.eq)(boms.productId, products.id)).leftJoin(companies, (0, import_drizzle_orm16.eq)(boms.companyId, companies.id)).where(whereClause).orderBy(...orderByCols).limit(params.limit).offset(params.offset),
           db.select({ count: import_drizzle_orm16.sql`count(*)::int` }).from(boms).innerJoin(products, (0, import_drizzle_orm16.eq)(boms.productId, products.id)).where(whereClause)
         ]);
         const total = Number(totalRows[0]?.count ?? 0);
-        return res.json(buildPaginatedResponse(rows, total, params.limit, params.offset));
+        return res.json(
+          buildPaginatedResponse(rows, total, params.limit, params.offset, {
+            page: params.page,
+            pageSize: params.pageSize,
+            groupBy: params.groupBy
+          })
+        );
       } catch (error) {
         console.error("Paginated boms error:", error);
         return res.status(500).json({ error: "Gagal memuat daftar BoM." });
+      }
+    })
+  );
+  app.post(
+    "/api/boms/export",
+    requireAuth,
+    requireCompanyContext(),
+    requireStrictEntitySourcePermission("boms", "manufacturing"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const scope = getRequestScope2(req);
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const targets = await resolveTargetBomsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: "Tidak ada BoM yang dipilih untuk diekspor." });
+        }
+        const ids = targets.map((t) => t.id);
+        const [bomRows, lineRows] = await Promise.all([
+          db.select({
+            id: boms.id,
+            externalId: boms.externalId,
+            code: boms.code,
+            productSku: products.sku,
+            productName: products.name,
+            batchSize: boms.batchSize,
+            uom: products.uom,
+            bomType: boms.bomType,
+            dosageForm: boms.dosageForm,
+            bpomStatus: boms.bpomStatus
+          }).from(boms).innerJoin(products, (0, import_drizzle_orm16.eq)(boms.productId, products.id)).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+              (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true)),
+              (0, import_drizzle_orm16.inArray)(boms.id, ids)
+            )
+          ).orderBy((0, import_drizzle_orm16.asc)(boms.code), (0, import_drizzle_orm16.asc)(boms.id)),
+          db.select({
+            bomId: bomLines.bomId,
+            componentSku: products.sku,
+            componentName: products.name,
+            qtyPerBatch: bomLines.qtyPerBatch,
+            componentUom: products.uom
+          }).from(bomLines).innerJoin(products, (0, import_drizzle_orm16.eq)(bomLines.componentId, products.id)).where((0, import_drizzle_orm16.inArray)(bomLines.bomId, ids)).orderBy((0, import_drizzle_orm16.asc)(bomLines.id))
+        ]);
+        const linesByBom = /* @__PURE__ */ new Map();
+        for (const ln of lineRows) {
+          let list = linesByBom.get(ln.bomId);
+          if (!list) {
+            list = [];
+            linesByBom.set(ln.bomId, list);
+          }
+          list.push({
+            componentSku: ln.componentSku,
+            componentName: ln.componentName,
+            qtyPerBatch: ln.qtyPerBatch,
+            componentUom: ln.componentUom
+          });
+        }
+        const csvRecords = bomRows.map((b) => ({
+          ...b,
+          lines: linesByBom.get(b.id) || []
+        }));
+        const csvContent = formatBomExportCsv(csvRecords);
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", 'attachment; filename="boms_export.csv"');
+        return res.status(200).send(csvContent);
+      } catch (error) {
+        console.error("Export boms error:", error);
+        return res.status(500).json({ error: "Gagal mengekspor daftar BoM." });
+      }
+    })
+  );
+  app.post(
+    "/api/boms/bulk-archive",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "create_mo"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const scope = getRequestScope2(req);
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const targets = await resolveTargetBomsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: "Tidak ada BoM yang dipilih." });
+        }
+        const ids = targets.map((t) => t.id);
+        const updated = await db.update(boms).set({ isActive: false, versionStatus: "archived" }).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+            (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true)),
+            (0, import_drizzle_orm16.inArray)(boms.id, ids)
+          )
+        ).returning({ id: boms.id });
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: "bulk_archive_boms",
+          entityType: "bom",
+          summary: `Mengarsipkan ${updated.length} BoM`,
+          afterJson: JSON.stringify({
+            count: updated.length,
+            selectAll: Boolean(body.selectAll),
+            sampleIds: updated.slice(0, 20).map((r) => r.id)
+          })
+        });
+        return res.json({ ok: true, count: updated.length });
+      } catch (error) {
+        console.error("Bulk archive boms error:", error);
+        return res.status(500).json({ error: "Gagal mengarsipkan BoM." });
+      }
+    })
+  );
+  app.post(
+    "/api/boms/bulk-unarchive",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "create_mo"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const scope = getRequestScope2(req);
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const targets = await resolveTargetBomsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: "Tidak ada BoM yang dipilih." });
+        }
+        const ids = targets.map((t) => t.id);
+        const updated = await db.update(boms).set({ isActive: true, versionStatus: "active" }).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+            (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true)),
+            (0, import_drizzle_orm16.inArray)(boms.id, ids)
+          )
+        ).returning({ id: boms.id });
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: "bulk_unarchive_boms",
+          entityType: "bom",
+          summary: `Mengaktifkan kembali ${updated.length} BoM`,
+          afterJson: JSON.stringify({
+            count: updated.length,
+            selectAll: Boolean(body.selectAll),
+            sampleIds: updated.slice(0, 20).map((r) => r.id)
+          })
+        });
+        return res.json({ ok: true, count: updated.length });
+      } catch (error) {
+        console.error("Bulk unarchive boms error:", error);
+        return res.status(500).json({ error: "Gagal mengaktifkan kembali BoM." });
+      }
+    })
+  );
+  app.post(
+    "/api/boms/bulk-delete",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "create_mo"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const scope = getRequestScope2(req);
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const targets = await resolveTargetBomsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: "Tidak ada BoM yang dipilih." });
+        }
+        const result = await db.transaction(async (tx) => {
+          const ids = targets.map((t) => t.id);
+          const hits = await collectBomReferenceHits(tx, ids);
+          const blocked = evaluateBomDeleteBlockedItems(targets, hits);
+          if (blocked.length > 0) {
+            return { ok: false, blocked };
+          }
+          await tx.delete(bomLines).where((0, import_drizzle_orm16.inArray)(bomLines.bomId, ids));
+          const deleted = await tx.delete(boms).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+              (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true)),
+              (0, import_drizzle_orm16.inArray)(boms.id, ids)
+            )
+          ).returning({ id: boms.id, code: boms.code });
+          return { ok: true, deleted };
+        });
+        if (!result.ok) {
+          return res.status(409).json({
+            code: "BOM_IN_USE",
+            error: formatBomDeleteBlockedMessage(result.blocked),
+            blockedBoms: result.blocked
+          });
+        }
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: "bulk_delete_boms",
+          entityType: "bom",
+          summary: `Menghapus permanen ${result.deleted.length} BoM`,
+          afterJson: JSON.stringify({
+            count: result.deleted.length,
+            selectAll: Boolean(body.selectAll),
+            sampleCodes: result.deleted.slice(0, 20).map((r) => r.code)
+          })
+        });
+        return res.json({ ok: true, count: result.deleted.length });
+      } catch (error) {
+        console.error("Bulk delete boms error:", error);
+        return res.status(500).json({ error: "Gagal menghapus BoM." });
       }
     })
   );
@@ -39421,1457 +41409,6 @@ async function generateTemplateTestPdf(documentType, ctx, draftInput, requestedD
 var import_node_crypto5 = __toESM(require("node:crypto"), 1);
 var import_express5 = __toESM(require("express"), 1);
 init_db();
-
-// src/server/import/normalize.ts
-var IMPORT_BATCH_SIZE = 500;
-var IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024;
-var IMPORT_MAX_TOTAL_ROWS = 5e4;
-var PARTNER_TEMPLATE_HEADERS = [
-  "external_id",
-  "name",
-  "partner_type",
-  "phone",
-  "email",
-  "city",
-  "address",
-  "npwp",
-  "bpom_reg_prefix",
-  "notes"
-];
-var PRODUCT_TEMPLATE_HEADERS = [
-  "external_id",
-  "sku",
-  "name",
-  "product_type",
-  "category",
-  "ownership",
-  "owner_partner_external_id",
-  "uom",
-  "sale_price",
-  "unit_cost",
-  "currency",
-  "min_stock",
-  "requires_lot",
-  "shelf_life_days",
-  "can_sell",
-  "can_purchase",
-  "sales_tax_rate",
-  "purchase_tax_rate",
-  "barcode",
-  "tags",
-  "internal_notes"
-];
-var BOM_TEMPLATE_HEADERS = [
-  "id",
-  "product_tmpl_id",
-  "product_qty",
-  "product_uom_id",
-  "type",
-  "dosage_form",
-  "bpom_status",
-  "bom_line_ids/product_id",
-  "bom_line_ids/product_qty",
-  "bom_line_ids/product_uom_id"
-];
-var BOM_DOSAGE_FORM_OPTIONS = [
-  "Kapsul",
-  "Sirup",
-  "Teh Celup",
-  "Serbuk Instan",
-  "Minyak Balur"
-];
-var BOM_BPOM_STATUS_OPTIONS = [
-  "Draft R&D",
-  "Uji Stabilitas",
-  "Terdaftar"
-];
-var BOM_DEFAULT_BPOM_STATUS = "Draft R&D";
-var BOM_DEFAULT_DOSAGE_FORM = "Kapsul";
-var FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
-var PHONE_PLUS_ALLOWED_RE = /^\+\d{6,15}$/;
-var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-function checkTextFormulaInjection(raw, options) {
-  if (!raw) return { ok: true };
-  if (FORMULA_PREFIX_RE.test(raw)) {
-    if (options?.isPhone && PHONE_PLUS_ALLOWED_RE.test(raw)) {
-      return { ok: true };
-    }
-    if (options?.isPhone && raw.startsWith("+")) {
-      return {
-        ok: false,
-        reason: 'Nomor telepon berawalan "+" wajib berformat + diikuti 6-15 digit angka tanpa spasi/tanda lain.'
-      };
-    }
-    return {
-      ok: false,
-      reason: "Nilai tidak boleh diawali karakter formula (=, +, -, @, tab, atau baris baru)."
-    };
-  }
-  return { ok: true };
-}
-function cleanCellString(raw) {
-  if (raw === null || raw === void 0) return "";
-  if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
-  if (typeof raw === "boolean") return raw ? "true" : "false";
-  return String(raw).trim();
-}
-function validateForeignCurrencyRejected(raw) {
-  const s = cleanCellString(raw).toUpperCase();
-  if (!s) return null;
-  if (s === "IDR" || s === "RP" || s === "RP." || s === "RUPIAH") return null;
-  return `Mata uang "${s}" ditolak. Hanya IDR yang didukung saat impor.`;
-}
-var UOM_MAP = {
-  unit: "pcs",
-  units: "pcs",
-  "unit(s)": "pcs",
-  pcs: "pcs",
-  pc: "pcs",
-  piece: "pcs",
-  pieces: "pcs",
-  buah: "pcs",
-  ea: "pcs",
-  each: "pcs",
-  kg: "kg",
-  kgs: "kg",
-  kilogram: "kg",
-  kilograms: "kg",
-  kilo: "kg",
-  g: "gram",
-  gr: "gram",
-  gm: "gram",
-  gram: "gram",
-  grams: "gram",
-  mg: "mg",
-  milligram: "mg",
-  miligram: "mg",
-  l: "liter",
-  lt: "liter",
-  ltr: "liter",
-  liter: "liter",
-  litre: "liter",
-  liters: "liter",
-  litres: "liter",
-  ml: "ml",
-  milliliter: "ml",
-  mililiter: "ml",
-  box: "box",
-  boxes: "box",
-  dus: "box",
-  kotak: "box",
-  carton: "karton",
-  karton: "karton",
-  ctn: "karton",
-  bottle: "botol",
-  bottles: "botol",
-  botol: "botol",
-  btl: "botol",
-  sachet: "sachet",
-  sac: "sachet",
-  pack: "pack",
-  packs: "pack",
-  pak: "pack",
-  set: "set",
-  sets: "set",
-  roll: "roll",
-  rolls: "roll",
-  rol: "roll",
-  strip: "strip",
-  strips: "strip",
-  blister: "blister",
-  kapsul: "kapsul",
-  capsule: "kapsul",
-  capsules: "kapsul",
-  tablet: "tablet",
-  tablets: "tablet",
-  tab: "tablet",
-  jar: "jar",
-  jars: "jar",
-  pouch: "pouch",
-  drum: "drum",
-  zak: "zak",
-  sak: "zak",
-  bag: "bag",
-  bags: "bag",
-  meter: "meter",
-  meters: "meter",
-  m: "meter",
-  hour: "jam",
-  hours: "jam",
-  jam: "jam",
-  hr: "jam",
-  hrs: "jam",
-  service: "jasa",
-  jasa: "jasa"
-};
-function normalizeImportUom(raw) {
-  const s = cleanCellString(raw);
-  if (!s) return null;
-  return UOM_MAP[s.toLowerCase()] ?? null;
-}
-var CATEGORY_MAP = {
-  finished_good: "finished_good",
-  finished_goods: "finished_good",
-  "finished good": "finished_good",
-  "finished goods": "finished_good",
-  fg: "finished_good",
-  "barang jadi": "finished_good",
-  "produk jadi": "finished_good",
-  saleable: "finished_good",
-  raw_material: "raw_material",
-  raw_materials: "raw_material",
-  "raw material": "raw_material",
-  "raw materials": "raw_material",
-  rm: "raw_material",
-  "bahan baku": "raw_material",
-  "bahan utama": "raw_material",
-  "bahan aktif": "raw_material",
-  "bahan penolong": "raw_material",
-  ekstrak: "raw_material",
-  packaging: "packaging",
-  pkg: "packaging",
-  kemasan: "packaging",
-  "bahan kemas": "packaging",
-  "packaging material": "packaging"
-};
-function normalizeImportProductCategory(raw) {
-  const s = cleanCellString(raw).toLowerCase().replace(/\s+/g, " ");
-  if (!s) return null;
-  const parts = s.split("/").map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean);
-  for (let i = parts.length - 1; i >= 0; i--) {
-    if (CATEGORY_MAP[parts[i]]) return CATEGORY_MAP[parts[i]];
-  }
-  if (CATEGORY_MAP[s]) return CATEGORY_MAP[s];
-  return null;
-}
-var PARTNER_TYPE_MAP = {
-  client: "client",
-  klien: "client",
-  "klien maklon": "client",
-  supplier: "supplier",
-  vendor: "supplier",
-  pemasok: "supplier",
-  both: "both",
-  keduanya: "both",
-  "client_and_supplier": "both",
-  trading_company: "trading_company",
-  trading: "trading_company",
-  customer: "customer",
-  pelanggan: "customer"
-};
-var OWNERSHIP_MAP = {
-  factory: "factory",
-  shi_owned: "factory",
-  pabrik: "factory",
-  shi: "factory",
-  client_consigned: "client_consigned",
-  customer_owned: "client_consigned",
-  consigned: "client_consigned",
-  titipan: "client_consigned",
-  "titipan klien": "client_consigned",
-  trading_owned: "trading_owned",
-  trading: "trading_owned"
-};
-var PRODUCT_TYPE_MAP = {
-  goods: "goods",
-  product: "goods",
-  consu: "goods",
-  consumable: "goods",
-  storable: "goods",
-  "storable product": "goods",
-  barang: "goods",
-  service: "service",
-  jasa: "service",
-  combo: "combo"
-};
-function cleanFloatNoise(num2) {
-  if (!Number.isFinite(num2)) return num2;
-  return Number.parseFloat(num2.toPrecision(12));
-}
-function parseImportNumber(raw, numberFormat = "en-US") {
-  if (typeof raw === "number") {
-    return Number.isFinite(raw) ? { ok: true, value: raw } : { ok: false, reason: "Angka tidak valid." };
-  }
-  const s = cleanCellString(raw);
-  if (!s) return { ok: true, value: 0 };
-  if (/^[=@\t\r]/.test(s)) {
-    return { ok: false, reason: "Nilai numerik tidak boleh diawali karakter formula." };
-  }
-  let normalized = s.replace(/\s+/g, "");
-  if (numberFormat === "id-ID") {
-    normalized = normalized.replace(/\./g, "").replace(",", ".");
-  } else {
-    normalized = normalized.replace(/,/g, "");
-  }
-  if (!/^-?\d+(\.\d+)?$/.test(normalized)) {
-    return { ok: false, reason: `Format angka "${s}" tidak valid untuk format ${numberFormat}.` };
-  }
-  const num2 = Number(normalized);
-  if (!Number.isFinite(num2)) return { ok: false, reason: `Angka "${s}" di luar jangkauan.` };
-  return { ok: true, value: num2 };
-}
-function parseImportBoolean(raw, defaultValue) {
-  if (typeof raw === "boolean") return { ok: true, value: raw };
-  const s = cleanCellString(raw).toLowerCase();
-  if (!s) return { ok: true, value: defaultValue };
-  if (["true", "1", "yes", "y", "ya"].includes(s)) return { ok: true, value: true };
-  if (["false", "0", "no", "n", "tidak"].includes(s)) return { ok: true, value: false };
-  return { ok: false, reason: `Nilai boolean "${s}" tidak valid (gunakan true/false atau 1/0).` };
-}
-function detectCsvDelimiter(firstLine) {
-  let commas = 0;
-  let semis = 0;
-  let inQuotes = false;
-  for (let i = 0; i < firstLine.length; i++) {
-    const ch = firstLine[i];
-    if (ch === '"') {
-      inQuotes = !inQuotes;
-    } else if (!inQuotes) {
-      if (ch === ",") commas++;
-      else if (ch === ";") semis++;
-    }
-  }
-  return semis > commas ? ";" : ",";
-}
-function parseCsvText(rawText) {
-  const text2 = rawText.replace(/^\uFEFF/, "");
-  if (!text2.trim()) return { headers: [], rows: [] };
-  const firstNewline = text2.search(/\r?\n/);
-  const firstLine = firstNewline === -1 ? text2 : text2.slice(0, firstNewline);
-  const delimiter = detectCsvDelimiter(firstLine);
-  const matrix = [];
-  let row = [];
-  let cell = "";
-  let inQuotes = false;
-  for (let i = 0; i < text2.length; i++) {
-    const ch = text2[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text2[i + 1] === '"') {
-          cell += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        cell += ch;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === delimiter) {
-      row.push(cell);
-      cell = "";
-    } else if (ch === "\r") {
-      if (text2[i + 1] === "\n") i++;
-      row.push(cell);
-      cell = "";
-      if (row.some((c) => c.trim() !== "")) matrix.push(row);
-      row = [];
-    } else if (ch === "\n") {
-      row.push(cell);
-      cell = "";
-      if (row.some((c) => c.trim() !== "")) matrix.push(row);
-      row = [];
-    } else {
-      cell += ch;
-    }
-  }
-  row.push(cell);
-  if (row.some((c) => c.trim() !== "")) matrix.push(row);
-  if (matrix.length === 0) return { headers: [], rows: [] };
-  const rawHeaders = matrix[0].map((h) => h.trim());
-  const seenNormalizedHeaders = /* @__PURE__ */ new Set();
-  const keepCol = rawHeaders.map((h) => {
-    if (!h) return false;
-    const norm = normalizeHeaderKey(h);
-    if (!norm || seenNormalizedHeaders.has(norm)) return false;
-    seenNormalizedHeaders.add(norm);
-    return true;
-  });
-  const headers = rawHeaders.filter((_, idx) => keepCol[idx]);
-  const rows = [];
-  for (let r = 1; r < matrix.length; r++) {
-    const rec = {};
-    for (let c = 0; c < rawHeaders.length; c++) {
-      if (!keepCol[c]) continue;
-      rec[rawHeaders[c]] = matrix[r][c] ?? "";
-    }
-    rows.push(rec);
-  }
-  return { headers, rows };
-}
-function normalizeHeaderKey(raw) {
-  return raw.replace(/^\uFEFF/, "").trim().toLowerCase().replace(/[\s_-]+/g, "_").replace(/^_+|_+$/g, "");
-}
-var PARTNER_HEADER_ALIASES = {
-  external_id: ["external_id", "id", "externalid"],
-  name: ["name", "display_name"],
-  partner_type: ["partner_type", "partnertype", "type"],
-  phone: ["phone", "mobile"],
-  email: ["email"],
-  city: ["city"],
-  address: ["address", "street"],
-  npwp: ["npwp", "vat", "tax_id"],
-  bpom_reg_prefix: ["bpom_reg_prefix", "bpomregprefix"],
-  notes: ["notes", "comment"]
-};
-var PRODUCT_HEADER_ALIASES = {
-  external_id: ["external_id", "id", "externalid"],
-  currency: ["currency", "currency_code", "currency_id"],
-  sku: ["sku", "default_code", "internal_reference"],
-  name: ["name"],
-  category: ["category", "categ_id", "product_category"],
-  ownership: ["ownership"],
-  owner_partner_external_id: ["owner_partner_external_id", "owner_partner_id"],
-  uom: ["uom", "uom_id", "unit_of_measure"],
-  unit_cost: ["unit_cost", "cost_price", "standard_price", "cost"],
-  sale_price: ["sale_price", "list_price", "sales_price"],
-  min_stock: ["min_stock"],
-  product_type: ["product_type", "type"],
-  requires_lot: ["requires_lot", "tracking"],
-  shelf_life_days: ["shelf_life_days", "expiry_days", "expiration_time"],
-  can_sell: ["can_sell", "sale_ok"],
-  can_purchase: ["can_purchase", "purchase_ok"],
-  tax_rate: ["tax_rate"],
-  sales_tax_rate: ["sales_tax_rate"],
-  purchase_tax_rate: ["purchase_tax_rate"],
-  barcode: ["barcode"],
-  tags: ["tags", "product_tags"],
-  internal_notes: ["internal_notes", "description"],
-  bpom_reg_number: ["bpom_reg_number"]
-};
-var BOM_HEADER_ALIASES = {
-  external_id: ["id", "external_id", "externalid"],
-  product_ref: ["product_tmpl_id", "product", "product_id"],
-  qty: ["product_qty", "quantity", "qty", "batch_size"],
-  uom: ["product_uom_id", "unit_of_measure", "uom", "uom_id"],
-  type: ["type", "bom_type"],
-  dosage_form: ["dosage_form", "dosage form", "bentuk_sediaan", "bentuk sediaan"],
-  bpom_status: ["bpom_status", "bpom status", "status_bpom", "status bpom"],
-  line_product_ref: [
-    "bom_line_ids/product_id",
-    "components/component",
-    "components/product",
-    "component_id",
-    "component"
-  ],
-  line_qty: ["bom_line_ids/product_qty", "components/quantity", "component_qty"],
-  line_uom: ["bom_line_ids/product_uom_id", "components/unit_of_measure", "component_uom"]
-};
-var KNOWN_PARTNER_HEADER_KEYS = new Set(
-  Object.values(PARTNER_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
-);
-var KNOWN_PRODUCT_HEADER_KEYS = new Set(
-  Object.values(PRODUCT_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
-);
-var KNOWN_BOM_HEADER_KEYS = new Set(
-  Object.values(BOM_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
-);
-function findIgnoredImportHeaders(entity, rawHeaders) {
-  const known = entity === "partners" ? KNOWN_PARTNER_HEADER_KEYS : entity === "products" ? KNOWN_PRODUCT_HEADER_KEYS : KNOWN_BOM_HEADER_KEYS;
-  const seen = /* @__PURE__ */ new Set();
-  const ignored = [];
-  for (const h of rawHeaders) {
-    const trimmed = String(h || "").replace(/^\uFEFF/, "").trim();
-    if (!trimmed) continue;
-    const norm = normalizeHeaderKey(trimmed);
-    if (!known.has(norm) && !seen.has(norm)) {
-      seen.add(norm);
-      ignored.push(trimmed);
-    }
-  }
-  return ignored;
-}
-function getField(raw, aliases) {
-  for (const key of aliases) {
-    if (key in raw && raw[key] !== void 0) return raw[key];
-  }
-  const normMap = /* @__PURE__ */ new Map();
-  for (const k of Object.keys(raw)) {
-    const nk = normalizeHeaderKey(k);
-    if (!normMap.has(nk)) normMap.set(nk, k);
-  }
-  for (const key of aliases) {
-    const found = normMap.get(normalizeHeaderKey(key));
-    if (found !== void 0) return raw[found];
-  }
-  return void 0;
-}
-function validatePartnerImportRow(raw, rowNumber, options) {
-  const issues = [];
-  const externalId = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.external_id));
-  const pushIssue = (field, code, message) => {
-    issues.push({ row: rowNumber, externalId, field, code, message });
-  };
-  if (!externalId) {
-    pushIssue("external_id", "EXTERNAL_ID_REQUIRED", "external_id wajib diisi.");
-  } else if (externalId.length > 120) {
-    pushIssue("external_id", "TOO_LONG", "external_id maksimal 120 karakter.");
-  } else {
-    const fc = checkTextFormulaInjection(externalId);
-    if (!fc.ok) pushIssue("external_id", "FORMULA_INJECTION", fc.reason);
-  }
-  const name = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.name));
-  if (!name) {
-    pushIssue("name", "REQUIRED", "Nama partner wajib diisi.");
-  } else if (name.length > 200) {
-    pushIssue("name", "TOO_LONG", "Nama partner maksimal 200 karakter.");
-  } else {
-    const fc = checkTextFormulaInjection(name);
-    if (!fc.ok) pushIssue("name", "FORMULA_INJECTION", fc.reason);
-  }
-  const rawPartnerType = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.partner_type));
-  let partnerType = "client";
-  if (!rawPartnerType) {
-    pushIssue(
-      "partner_type",
-      "REQUIRED",
-      "partner_type wajib diisi (client, supplier, both, customer, trading_company)."
-    );
-  } else {
-    const mapped = PARTNER_TYPE_MAP[rawPartnerType.toLowerCase()];
-    if (!mapped) {
-      pushIssue(
-        "partner_type",
-        "INVALID_ENUM",
-        `partner_type "${rawPartnerType}" tidak valid (gunakan client/supplier/both/customer/trading_company).`
-      );
-    } else {
-      partnerType = mapped;
-    }
-  }
-  const phone = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.phone));
-  if (phone) {
-    if (phone.length > 40) {
-      pushIssue("phone", "TOO_LONG", "Nomor telepon maksimal 40 karakter.");
-    } else {
-      const fc = checkTextFormulaInjection(phone, { isPhone: true });
-      if (!fc.ok) pushIssue("phone", "FORMULA_INJECTION", fc.reason);
-    }
-  }
-  const email = cleanCellString(getField(raw, PARTNER_HEADER_ALIASES.email));
-  if (email) {
-    if (email.length > 160) {
-      pushIssue("email", "TOO_LONG", "Email maksimal 160 karakter.");
-    } else {
-      const fc = checkTextFormulaInjection(email);
-      if (!fc.ok) pushIssue("email", "FORMULA_INJECTION", fc.reason);
-      else if (!EMAIL_RE.test(email)) {
-        pushIssue("email", "INVALID_FORMAT", `Format email "${email}" tidak valid.`);
-      }
-    }
-  }
-  const checkOptionalText = (field, aliases, maxLen) => {
-    const val = cleanCellString(getField(raw, aliases));
-    if (!val) return null;
-    if (val.length > maxLen) {
-      pushIssue(field, "TOO_LONG", `${field} maksimal ${maxLen} karakter.`);
-      return null;
-    }
-    const fc = checkTextFormulaInjection(val);
-    if (!fc.ok) {
-      pushIssue(field, "FORMULA_INJECTION", fc.reason);
-      return null;
-    }
-    return val;
-  };
-  const city = checkOptionalText("city", PARTNER_HEADER_ALIASES.city, 100);
-  const address = checkOptionalText("address", PARTNER_HEADER_ALIASES.address, 500);
-  const npwp = checkOptionalText("npwp", PARTNER_HEADER_ALIASES.npwp, 60);
-  const bpomRegPrefix = checkOptionalText(
-    "bpom_reg_prefix",
-    PARTNER_HEADER_ALIASES.bpom_reg_prefix,
-    60
-  );
-  const notes = checkOptionalText("notes", PARTNER_HEADER_ALIASES.notes, 2e3);
-  if (issues.length > 0) {
-    return { ok: false, issues };
-  }
-  return {
-    ok: true,
-    issues: [],
-    data: {
-      rowNumber,
-      externalId,
-      name,
-      partnerType,
-      phone: phone || null,
-      email: email || null,
-      city,
-      address,
-      npwp,
-      bpomRegPrefix,
-      notes,
-      isShared: Boolean(options?.shareToAllCompanies)
-    }
-  };
-}
-function validateProductImportRow(raw, rowNumber, options) {
-  const issues = [];
-  const warnings = [];
-  const numberFormat = options?.numberFormat || "en-US";
-  const roundUnitCost = Boolean(options?.roundUnitCost);
-  const externalId = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.external_id));
-  const pushIssue = (field, code, message) => {
-    issues.push({ row: rowNumber, externalId, field, code, message });
-  };
-  if (!externalId) {
-    if (!options?.allowEmptyExternalIdForSkuMatch) {
-      pushIssue("external_id", "EXTERNAL_ID_REQUIRED", "external_id wajib diisi.");
-    }
-  } else if (externalId.length > 120) {
-    pushIssue("external_id", "TOO_LONG", "external_id maksimal 120 karakter.");
-  } else {
-    const fc = checkTextFormulaInjection(externalId);
-    if (!fc.ok) pushIssue("external_id", "FORMULA_INJECTION", fc.reason);
-  }
-  const currencyErr = validateForeignCurrencyRejected(
-    getField(raw, PRODUCT_HEADER_ALIASES.currency)
-  );
-  if (currencyErr) {
-    pushIssue("currency", "CURRENCY_NOT_IDR", currencyErr);
-  }
-  const sku = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.sku));
-  if (!sku) {
-    pushIssue("sku", "REQUIRED", "SKU (Internal Reference / default_code) wajib diisi.");
-  } else if (sku.length > 80) {
-    pushIssue("sku", "TOO_LONG", "SKU maksimal 80 karakter.");
-  } else {
-    const fc = checkTextFormulaInjection(sku);
-    if (!fc.ok) pushIssue("sku", "FORMULA_INJECTION", fc.reason);
-  }
-  const name = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.name));
-  if (!name) {
-    pushIssue("name", "REQUIRED", "Nama produk wajib diisi.");
-  } else if (name.length > 200) {
-    pushIssue("name", "TOO_LONG", "Nama produk maksimal 200 karakter.");
-  } else {
-    const fc = checkTextFormulaInjection(name);
-    if (!fc.ok) pushIssue("name", "FORMULA_INJECTION", fc.reason);
-  }
-  const rawCategory = getField(raw, PRODUCT_HEADER_ALIASES.category);
-  const category = normalizeImportProductCategory(rawCategory);
-  if (!category) {
-    pushIssue(
-      "category",
-      "INVALID_ENUM",
-      `Kategori "${cleanCellString(rawCategory)}" tidak dikenali (gunakan finished_good, raw_material, atau packaging).`
-    );
-  }
-  const rawOwnership = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.ownership)) || "factory";
-  const ownership = OWNERSHIP_MAP[rawOwnership.toLowerCase()];
-  if (!ownership) {
-    pushIssue(
-      "ownership",
-      "INVALID_ENUM",
-      `ownership "${rawOwnership}" tidak valid (gunakan factory, client_consigned, atau trading_owned).`
-    );
-  }
-  const ownerPartnerExternalId = cleanCellString(
-    getField(raw, PRODUCT_HEADER_ALIASES.owner_partner_external_id)
-  );
-  if (ownerPartnerExternalId) {
-    const fc = checkTextFormulaInjection(ownerPartnerExternalId);
-    if (!fc.ok) pushIssue("owner_partner_external_id", "FORMULA_INJECTION", fc.reason);
-  }
-  if (ownership === "client_consigned" && !ownerPartnerExternalId) {
-    pushIssue(
-      "owner_partner_external_id",
-      "REQUIRED_FOR_CONSIGNED",
-      "owner_partner_external_id wajib diisi untuk produk titipan klien (client_consigned)."
-    );
-  }
-  const rawUom = getField(raw, PRODUCT_HEADER_ALIASES.uom);
-  const rawUomStr = cleanCellString(rawUom);
-  const uom = normalizeImportUom(rawUom);
-  if (!rawUomStr) {
-    pushIssue("uom", "INVALID_UOM", "uom wajib diisi sesuai kamus UoM (mis. pcs, kg, gram, liter, botol).");
-  } else {
-    const fc = checkTextFormulaInjection(rawUomStr);
-    if (!fc.ok) {
-      pushIssue("uom", "FORMULA_INJECTION", fc.reason);
-    } else if (!uom) {
-      pushIssue(
-        "uom",
-        "INVALID_UOM",
-        `uom "${rawUomStr}" tidak dikenali dalam kamus UoM (mis. pcs, kg, gram, liter, botol, box, karton).`
-      );
-    }
-  }
-  const unitCostRes = parseImportNumber(
-    getField(raw, PRODUCT_HEADER_ALIASES.unit_cost),
-    numberFormat
-  );
-  let resolvedUnitCost = 0;
-  let roundedCost = null;
-  if (!unitCostRes.ok) {
-    pushIssue("unit_cost", "INVALID_NUMBER", unitCostRes.reason);
-  } else if (unitCostRes.value < 0) {
-    pushIssue("unit_cost", "NEGATIVE_VALUE", "unit_cost tidak boleh negatif.");
-  } else {
-    const cleaned = cleanFloatNoise(unitCostRes.value);
-    if (Number.isInteger(cleaned)) {
-      resolvedUnitCost = cleaned;
-    } else if (roundUnitCost) {
-      resolvedUnitCost = Math.round(cleaned);
-      const largeRounding = cleaned > 0 && cleaned < 10;
-      roundedCost = { from: cleaned, to: resolvedUnitCost, largeRounding };
-      warnings.push(
-        largeRounding ? `Cost dibulatkan dari ${cleaned} menjadi ${resolvedUnitCost} (pembulatan besar).` : `Cost dibulatkan dari ${cleaned} menjadi ${resolvedUnitCost}.`
-      );
-    } else {
-      pushIssue(
-        "unit_cost",
-        "DECIMAL_NOT_ALLOWED",
-        'unit_cost/cost_price harus berupa bilangan bulat IDR (nilai desimal ditolak; centang "Bulatkan biaya ke rupiah terdekat" bila diperlukan).'
-      );
-    }
-  }
-  const salePriceRes = parseImportNumber(
-    getField(raw, PRODUCT_HEADER_ALIASES.sale_price),
-    numberFormat
-  );
-  let resolvedSalePrice = 0;
-  if (!salePriceRes.ok) {
-    pushIssue("sale_price", "INVALID_NUMBER", salePriceRes.reason);
-  } else if (salePriceRes.value < 0) {
-    pushIssue("sale_price", "NEGATIVE_VALUE", "sale_price tidak boleh negatif.");
-  } else {
-    const cleanedSale = cleanFloatNoise(salePriceRes.value);
-    if (!Number.isInteger(cleanedSale)) {
-      pushIssue("sale_price", "DECIMAL_NOT_ALLOWED", "sale_price harus berupa bilangan bulat IDR (nilai desimal ditolak).");
-    } else {
-      resolvedSalePrice = cleanedSale;
-    }
-  }
-  const minStockRes = parseImportNumber(
-    getField(raw, PRODUCT_HEADER_ALIASES.min_stock),
-    numberFormat
-  );
-  if (!minStockRes.ok) pushIssue("min_stock", "INVALID_NUMBER", minStockRes.reason);
-  else if (minStockRes.value < 0) pushIssue("min_stock", "NEGATIVE_VALUE", "min_stock tidak boleh negatif.");
-  const rawProductType = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.product_type)).replace(/\s+/g, " ") || "goods";
-  const productType = PRODUCT_TYPE_MAP[rawProductType.toLowerCase()];
-  if (!productType) {
-    pushIssue(
-      "product_type",
-      "INVALID_ENUM",
-      `product_type "${rawProductType}" tidak valid (gunakan Storable Product/Consumable/Goods/Service/Combo).`
-    );
-  }
-  const rawTrackingRaw = getField(raw, PRODUCT_HEADER_ALIASES.requires_lot);
-  const rawTracking = cleanCellString(rawTrackingRaw).toLowerCase().replace(/\s+/g, " ");
-  let requiresLot = productType !== "service";
-  if (rawTracking === "by unique serial number" || rawTracking === "by serial number" || rawTracking === "serial number" || rawTracking === "serial") {
-    pushIssue(
-      "requires_lot",
-      "SERIAL_NOT_SUPPORTED",
-      'Tracking "By Unique Serial Number" belum didukung. Gunakan "By Lots" atau "No Tracking".'
-    );
-  } else if (rawTracking === "by lots" || rawTracking === "by lot" || rawTracking === "lot" || rawTracking === "lots") {
-    requiresLot = true;
-  } else if (rawTracking === "no tracking" || rawTracking === "none") {
-    requiresLot = false;
-  } else {
-    const requiresLotRes = parseImportBoolean(rawTrackingRaw, productType !== "service");
-    if (!requiresLotRes.ok) {
-      pushIssue("requires_lot", "INVALID_BOOLEAN", requiresLotRes.reason);
-    } else {
-      requiresLot = requiresLotRes.value;
-    }
-  }
-  const rawShelfLife = getField(raw, PRODUCT_HEADER_ALIASES.shelf_life_days);
-  const rawShelfLifeStr = cleanCellString(rawShelfLife);
-  let shelfLifeDays = null;
-  if (rawShelfLifeStr) {
-    const slRes = parseImportNumber(rawShelfLife, numberFormat);
-    if (!slRes.ok) {
-      pushIssue("shelf_life_days", "INVALID_SHELF_LIFE", slRes.reason);
-    } else {
-      const cleanedSl = cleanFloatNoise(slRes.value);
-      if (!Number.isInteger(cleanedSl) || cleanedSl <= 0 || cleanedSl > 36500) {
-        pushIssue(
-          "shelf_life_days",
-          "INVALID_SHELF_LIFE",
-          "shelf_life_days harus berupa bilangan bulat positif antara 1 sampai 36500 hari."
-        );
-      } else {
-        shelfLifeDays = cleanedSl;
-      }
-    }
-  }
-  const canSellRes = parseImportBoolean(getField(raw, PRODUCT_HEADER_ALIASES.can_sell), true);
-  if (!canSellRes.ok) pushIssue("can_sell", "INVALID_BOOLEAN", canSellRes.reason);
-  const canPurchaseRes = parseImportBoolean(
-    getField(raw, PRODUCT_HEADER_ALIASES.can_purchase),
-    true
-  );
-  if (!canPurchaseRes.ok) pushIssue("can_purchase", "INVALID_BOOLEAN", canPurchaseRes.reason);
-  const unifiedTaxRaw = getField(raw, PRODUCT_HEADER_ALIASES.tax_rate);
-  const salesTaxRaw = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.sales_tax_rate)) !== "" ? getField(raw, PRODUCT_HEADER_ALIASES.sales_tax_rate) : unifiedTaxRaw;
-  const salesTaxRes = cleanCellString(salesTaxRaw) === "" ? { ok: true, value: 12 } : parseImportNumber(salesTaxRaw, numberFormat);
-  if (!salesTaxRes.ok) pushIssue("sales_tax_rate", "INVALID_NUMBER", salesTaxRes.reason);
-  else if (salesTaxRes.value < 0 || salesTaxRes.value > 100) {
-    pushIssue("sales_tax_rate", "OUT_OF_RANGE", "sales_tax_rate harus di antara 0 dan 100.");
-  } else if (Math.abs(salesTaxRes.value * 100 - Math.round(salesTaxRes.value * 100)) > 1e-6) {
-    pushIssue("sales_tax_rate", "TOO_MANY_DECIMALS", "sales_tax_rate maksimal 2 angka desimal (NUMERIC(5,2)).");
-  }
-  const purchaseTaxRaw = cleanCellString(getField(raw, PRODUCT_HEADER_ALIASES.purchase_tax_rate)) !== "" ? getField(raw, PRODUCT_HEADER_ALIASES.purchase_tax_rate) : unifiedTaxRaw;
-  const purchaseTaxRes = cleanCellString(purchaseTaxRaw) === "" ? { ok: true, value: 12 } : parseImportNumber(purchaseTaxRaw, numberFormat);
-  if (!purchaseTaxRes.ok) pushIssue("purchase_tax_rate", "INVALID_NUMBER", purchaseTaxRes.reason);
-  else if (purchaseTaxRes.value < 0 || purchaseTaxRes.value > 100) {
-    pushIssue("purchase_tax_rate", "OUT_OF_RANGE", "purchase_tax_rate harus di antara 0 dan 100.");
-  } else if (Math.abs(purchaseTaxRes.value * 100 - Math.round(purchaseTaxRes.value * 100)) > 1e-6) {
-    pushIssue("purchase_tax_rate", "TOO_MANY_DECIMALS", "purchase_tax_rate maksimal 2 angka desimal (NUMERIC(5,2)).");
-  }
-  const checkOptionalText = (field, aliases, maxLen) => {
-    const val = cleanCellString(getField(raw, aliases));
-    if (!val) return null;
-    if (val.length > maxLen) {
-      pushIssue(field, "TOO_LONG", `${field} maksimal ${maxLen} karakter.`);
-      return null;
-    }
-    const fc = checkTextFormulaInjection(val);
-    if (!fc.ok) {
-      pushIssue(field, "FORMULA_INJECTION", fc.reason);
-      return null;
-    }
-    return val;
-  };
-  const barcode = checkOptionalText("barcode", PRODUCT_HEADER_ALIASES.barcode, 80);
-  const tags = checkOptionalText("tags", PRODUCT_HEADER_ALIASES.tags, 300);
-  const internalNotes = checkOptionalText(
-    "internal_notes",
-    PRODUCT_HEADER_ALIASES.internal_notes,
-    2e3
-  );
-  checkOptionalText("bpom_reg_number", PRODUCT_HEADER_ALIASES.bpom_reg_number, 80);
-  if (issues.length > 0 || !category || !ownership || !productType || !uom) {
-    return { ok: false, issues, warnings };
-  }
-  return {
-    ok: true,
-    issues: [],
-    warnings,
-    data: {
-      rowNumber,
-      externalId,
-      sku,
-      name,
-      category,
-      ownership,
-      ownerPartnerExternalId: ownerPartnerExternalId || null,
-      uom,
-      unitCost: resolvedUnitCost,
-      salePrice: resolvedSalePrice,
-      minStock: minStockRes.ok ? Math.round(minStockRes.value * 100) / 100 : 0,
-      productType,
-      requiresLot,
-      shelfLifeDays,
-      trackInventory: productType !== "service" && requiresLot,
-      canSell: canSellRes.ok ? canSellRes.value : true,
-      canPurchase: canPurchaseRes.ok ? canPurchaseRes.value : true,
-      salesTaxRate: salesTaxRes.ok ? Math.round(salesTaxRes.value * 100) / 100 : 12,
-      purchaseTaxRate: purchaseTaxRes.ok ? Math.round(purchaseTaxRes.value * 100) / 100 : 12,
-      barcode,
-      tags,
-      internalNotes,
-      isShared: Boolean(options?.shareToAllCompanies),
-      roundedCost
-    }
-  };
-}
-function findBlockingNewerBatch(target, newerCandidatesNewestFirst) {
-  const targetIdSet = new Set(target.targetIds);
-  const targetExtSet = new Set((target.targetExternalIds || []).filter(Boolean));
-  for (const cand of newerCandidatesNewestFirst) {
-    if (cand.id === target.id) continue;
-    if (cand.companyId !== target.companyId) continue;
-    if (cand.entityType !== target.entityType) continue;
-    if (String(cand.status || "").toLowerCase() === "rolled_back") continue;
-    if (Array.isArray(cand.touchedIds)) {
-      if (cand.touchedIds.some((id) => targetIdSet.has(id))) {
-        return {
-          batchCode: cand.batchCode,
-          reason: "overlap_id",
-          message: `Rollback ditolak: ada batch lebih baru yang mengubah baris yang sama. Batalkan batch ${cand.batchCode} lebih dulu.`
-        };
-      }
-      if (Array.isArray(cand.touchedExternalIds) && cand.touchedExternalIds.some((ext) => ext && targetExtSet.has(ext))) {
-        return {
-          batchCode: cand.batchCode,
-          reason: "overlap_external_id",
-          message: `Rollback ditolak: ada batch lebih baru yang mengubah baris yang sama. Batalkan batch ${cand.batchCode} lebih dulu.`
-        };
-      }
-      continue;
-    }
-    if (cand.updatedCount > 0 && (targetIdSet.size > 0 || targetExtSet.size > 0)) {
-      return {
-        batchCode: cand.batchCode,
-        reason: "legacy_untracked_update",
-        message: `Rollback ditolak: batch lebih baru tidak memiliki daftar baris terdampak lengkap. Batalkan batch ${cand.batchCode} lebih dulu.`
-      };
-    }
-  }
-  return null;
-}
-function getProductSkuLookupScope(shareToAllCompanies) {
-  return shareToAllCompanies ? "all_companies" : "active_company_or_shared";
-}
-function isSharedProductRecord(candidate) {
-  return Boolean(candidate.isShared) || candidate.companyId === null;
-}
-function evaluateProductSkuConflict(params) {
-  const otherMatches = params.candidates.filter(
-    (c) => !params.matchExtId || c.id !== params.matchExtId
-  );
-  if (otherMatches.length === 0) {
-    return { kind: "none" };
-  }
-  const sharedMatch = otherMatches.find((c) => isSharedProductRecord(c));
-  if (sharedMatch) {
-    return {
-      kind: "error",
-      candidate: sharedMatch,
-      code: "SKU_ALREADY_EXISTS",
-      message: `SKU "${params.sku}" sudah dipakai produk bersama (#${sharedMatch.id}: ${sharedMatch.name}, milik semua perusahaan). Produk bersama tidak dapat ditimpa atau diduplikasi oleh impor.`
-    };
-  }
-  if (params.shareToAllCompanies) {
-    const otherCompanyMatch = otherMatches.find((c) => c.companyId !== params.activeCompanyId);
-    const conflict = otherCompanyMatch || otherMatches[0];
-    if (otherCompanyMatch) {
-      return {
-        kind: "error",
-        candidate: conflict,
-        code: "SKU_ALREADY_EXISTS",
-        message: `SKU "${params.sku}" sudah dipakai produk lain (#${conflict.id}: ${conflict.name}) di perusahaan lain (company_id #${conflict.companyId}). Saat opsi "Share across all companies" aktif, SKU harus unik di semua perusahaan.`
-      };
-    }
-    return {
-      kind: "error",
-      candidate: conflict,
-      code: "SKU_ALREADY_EXISTS",
-      message: `SKU "${params.sku}" sudah dipakai produk lain (#${conflict.id}: ${conflict.name}) di perusahaan ini. Saat opsi "Share across all companies" aktif, SKU tidak boleh bertabrakan dengan produk yang sudah ada.`
-    };
-  }
-  const activeCompanyMatch = otherMatches.find((c) => c.companyId === params.activeCompanyId);
-  if (!activeCompanyMatch) {
-    return { kind: "none" };
-  }
-  if (params.matchExtId) {
-    return {
-      kind: "error",
-      candidate: activeCompanyMatch,
-      code: "SKU_ALREADY_EXISTS",
-      message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`
-    };
-  }
-  if (!params.externalId) {
-    return { kind: "allow_fallback", candidate: activeCompanyMatch };
-  }
-  if (params.allowSkuFallback) {
-    return { kind: "allow_fallback", candidate: activeCompanyMatch };
-  }
-  return {
-    kind: "error",
-    candidate: activeCompanyMatch,
-    code: "SKU_ALREADY_EXISTS",
-    message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`
-  };
-}
-function normalizeBomOption(raw, allowed) {
-  const collapsed = raw.trim().replace(/\s+/g, " ").toLowerCase();
-  if (!collapsed) return null;
-  for (const option of allowed) {
-    if (option.toLowerCase() === collapsed) {
-      return option;
-    }
-  }
-  return null;
-}
-function summarizeBomDosageForms(dosageForms) {
-  const counts = {};
-  for (const raw of dosageForms) {
-    const label = raw.trim();
-    if (!label) continue;
-    counts[label] = (counts[label] || 0) + 1;
-  }
-  const ordered = {};
-  for (const opt of BOM_DOSAGE_FORM_OPTIONS) {
-    if (counts[opt]) {
-      ordered[opt] = counts[opt];
-      delete counts[opt];
-    }
-  }
-  for (const key of Object.keys(counts).sort((a, b) => a.localeCompare(b))) {
-    ordered[key] = counts[key];
-  }
-  return ordered;
-}
-var BRACKET_SKU_RE = /^\[([^\]]+)\]/;
-function extractSkuFromBracketRef(raw) {
-  const s = cleanCellString(raw);
-  if (!s) {
-    return { ok: false, reason: "referensi produk tanpa kode SKU" };
-  }
-  const match = BRACKET_SKU_RE.exec(s);
-  const sku = match?.[1]?.trim() || "";
-  if (!sku) {
-    return {
-      ok: false,
-      reason: `referensi produk tanpa kode SKU: "${s}" (gunakan format "[SKU] Nama").`
-    };
-  }
-  return { ok: true, sku, label: s };
-}
-function groupRawBomRows(rawRows) {
-  const grouped = [];
-  let current = null;
-  for (let i = 0; i < rawRows.length; i++) {
-    const row = rawRows[i] || {};
-    const rowNumber = i + 2;
-    const externalId = cleanCellString(getField(row, BOM_HEADER_ALIASES.external_id));
-    const productRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.product_ref));
-    const qty = cleanCellString(getField(row, BOM_HEADER_ALIASES.qty));
-    const uom = cleanCellString(getField(row, BOM_HEADER_ALIASES.uom));
-    const type = cleanCellString(getField(row, BOM_HEADER_ALIASES.type));
-    const dosageForm = cleanCellString(getField(row, BOM_HEADER_ALIASES.dosage_form));
-    const bpomStatus = cleanCellString(getField(row, BOM_HEADER_ALIASES.bpom_status));
-    const componentRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_product_ref));
-    const lineQty = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_qty));
-    const lineUom = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_uom));
-    const hasBomHeader = Boolean(externalId || productRef || qty || uom || type);
-    const hasLine = Boolean(componentRef || lineQty || lineUom);
-    if (!hasBomHeader && !hasLine) {
-      continue;
-    }
-    if (hasBomHeader) {
-      current = {
-        rowNumber,
-        externalId,
-        productRef,
-        qty,
-        uom,
-        type,
-        dosageForm: dosageForm || void 0,
-        bpomStatus: bpomStatus || void 0,
-        lines: []
-      };
-      if (hasLine) {
-        current.lines.push({ rowNumber, componentRef, qty: lineQty, uom: lineUom });
-      }
-      grouped.push(current);
-      continue;
-    }
-    if (current) {
-      current.lines.push({ rowNumber, componentRef, qty: lineQty, uom: lineUom });
-    } else {
-      grouped.push({
-        rowNumber,
-        externalId: "",
-        productRef: "",
-        qty: "",
-        uom: "",
-        type: "",
-        lines: [{ rowNumber, componentRef, qty: lineQty, uom: lineUom }],
-        orphanContinuation: true
-      });
-    }
-  }
-  return grouped;
-}
-function hasMoreDecimalsThan(num2, maxDecimals) {
-  const factor = Math.pow(10, maxDecimals);
-  return Math.abs(num2 * factor - Math.round(num2 * factor)) > 1e-6;
-}
-function validateBomImportObject(raw, options) {
-  const issues = [];
-  const numberFormat = options?.numberFormat || "en-US";
-  const rowNumber = Number.isFinite(raw?.rowNumber) && raw.rowNumber > 0 ? Math.floor(raw.rowNumber) : 2;
-  const externalId = cleanCellString(raw?.externalId);
-  const pushIssue = (field, code, message, issueRow = rowNumber) => {
-    issues.push({ row: issueRow, externalId, field, code, message });
-  };
-  if (raw?.orphanContinuation) {
-    pushIssue(
-      "product_tmpl_id",
-      "ORPHAN_COMPONENT_ROW",
-      "Baris komponen ditemukan sebelum ada baris header BoM di atasnya."
-    );
-    return { ok: false, issues };
-  }
-  if (!externalId) {
-    pushIssue("id", "EXTERNAL_ID_REQUIRED", "External ID (id) BoM wajib diisi.");
-  } else if (externalId.length > 120) {
-    pushIssue("id", "TOO_LONG", "External ID maksimal 120 karakter.");
-  } else {
-    const fc = checkTextFormulaInjection(externalId);
-    if (!fc.ok) pushIssue("id", "FORMULA_INJECTION", fc.reason);
-  }
-  const productRef = cleanCellString(raw?.productRef);
-  let productSku = "";
-  const prodExtract = extractSkuFromBracketRef(productRef);
-  if (!prodExtract.ok) {
-    pushIssue("product_tmpl_id", "MISSING_PRODUCT_SKU", prodExtract.reason);
-  } else {
-    const fcRef = checkTextFormulaInjection(productRef);
-    const fcSku = checkTextFormulaInjection(prodExtract.sku);
-    if (!fcRef.ok) pushIssue("product_tmpl_id", "FORMULA_INJECTION", fcRef.reason);
-    else if (!fcSku.ok) pushIssue("product_tmpl_id", "FORMULA_INJECTION", fcSku.reason);
-    else productSku = prodExtract.sku;
-  }
-  const rawQtyStr = cleanCellString(raw?.qty);
-  let qty = 0;
-  if (!rawQtyStr) {
-    pushIssue("product_qty", "REQUIRED", "Kuantitas BoM (product_qty) wajib diisi dan > 0.");
-  } else {
-    const qtyRes = parseImportNumber(rawQtyStr, numberFormat);
-    if (!qtyRes.ok) {
-      pushIssue("product_qty", "INVALID_NUMBER", qtyRes.reason);
-    } else {
-      const cleaned = cleanFloatNoise(qtyRes.value);
-      if (cleaned <= 0) {
-        pushIssue("product_qty", "NON_POSITIVE", "Kuantitas BoM (product_qty) harus lebih dari 0.");
-      } else if (hasMoreDecimalsThan(cleaned, 2)) {
-        pushIssue(
-          "product_qty",
-          "TOO_MANY_DECIMALS",
-          "Kuantitas BoM (product_qty) maksimal 2 angka desimal (NUMERIC(12,2))."
-        );
-      } else {
-        qty = Math.round(cleaned * 100) / 100;
-      }
-    }
-  }
-  const rawUomStr = cleanCellString(raw?.uom);
-  const uom = normalizeImportUom(rawUomStr);
-  if (!rawUomStr) {
-    pushIssue("product_uom_id", "INVALID_UOM", "Satuan BoM (product_uom_id) wajib diisi.");
-  } else {
-    const fc = checkTextFormulaInjection(rawUomStr);
-    if (!fc.ok) pushIssue("product_uom_id", "FORMULA_INJECTION", fc.reason);
-    else if (!uom) {
-      pushIssue(
-        "product_uom_id",
-        "INVALID_UOM",
-        `Satuan BoM "${rawUomStr}" tidak dikenali dalam kamus UoM.`
-      );
-    }
-  }
-  const rawTypeStr = cleanCellString(raw?.type).replace(/\s+/g, " ");
-  const typeNorm = rawTypeStr.toLowerCase();
-  let bomType = null;
-  if (!typeNorm || typeNorm === "manufacture this product" || typeNorm === "manufacture" || typeNorm === "normal" || typeNorm === "produksi") {
-    bomType = "manufacture";
-  } else if (typeNorm === "kit" || typeNorm === "phantom") {
-    bomType = "kit";
-  } else if (typeNorm === "subcontracting" || typeNorm === "subcontract" || typeNorm === "subkontrak") {
-    pushIssue("type", "SUBCONTRACT_NOT_SUPPORTED", "subkontrak belum didukung impor.");
-  } else {
-    pushIssue(
-      "type",
-      "INVALID_ENUM",
-      `Tipe BoM "${rawTypeStr}" tidak valid (gunakan "Manufacture this product" atau "Kit").`
-    );
-  }
-  const rawDosageFromFile = cleanCellString(raw?.dosageForm);
-  const dosageFormFromFile = Boolean(rawDosageFromFile);
-  let dosageForm = null;
-  if (dosageFormFromFile) {
-    const fc = checkTextFormulaInjection(rawDosageFromFile);
-    if (!fc.ok) {
-      pushIssue("dosage_form", "FORMULA_INJECTION", fc.reason);
-    } else {
-      dosageForm = normalizeBomOption(rawDosageFromFile, BOM_DOSAGE_FORM_OPTIONS);
-      if (!dosageForm) {
-        pushIssue(
-          "dosage_form",
-          "INVALID_ENUM",
-          `Bentuk sediaan "${rawDosageFromFile}" tidak valid (pilihan yang sah: ${BOM_DOSAGE_FORM_OPTIONS.join(", ")}).`
-        );
-      }
-    }
-  } else {
-    const requestedDosage = cleanCellString(options?.dosageForm) || BOM_DEFAULT_DOSAGE_FORM;
-    dosageForm = normalizeBomOption(requestedDosage, BOM_DOSAGE_FORM_OPTIONS);
-    if (!dosageForm) {
-      pushIssue(
-        "dosage_form",
-        "INVALID_ENUM",
-        `Bentuk sediaan "${requestedDosage}" tidak valid (pilihan yang sah: ${BOM_DOSAGE_FORM_OPTIONS.join(", ")}).`
-      );
-    }
-  }
-  const rawBpomFromFile = cleanCellString(raw?.bpomStatus);
-  const bpomStatusFromFile = Boolean(rawBpomFromFile);
-  let bpomStatus = null;
-  if (bpomStatusFromFile) {
-    const fc = checkTextFormulaInjection(rawBpomFromFile);
-    if (!fc.ok) {
-      pushIssue("bpom_status", "FORMULA_INJECTION", fc.reason);
-    } else {
-      bpomStatus = normalizeBomOption(rawBpomFromFile, BOM_BPOM_STATUS_OPTIONS);
-      if (!bpomStatus) {
-        pushIssue(
-          "bpom_status",
-          "INVALID_ENUM",
-          `Status BPOM "${rawBpomFromFile}" tidak valid (pilihan yang sah: ${BOM_BPOM_STATUS_OPTIONS.join(", ")}).`
-        );
-      }
-    }
-  } else {
-    const requestedBpom = cleanCellString(options?.bpomStatus) || BOM_DEFAULT_BPOM_STATUS;
-    bpomStatus = normalizeBomOption(requestedBpom, BOM_BPOM_STATUS_OPTIONS);
-    if (!bpomStatus) {
-      pushIssue(
-        "bpom_status",
-        "INVALID_ENUM",
-        `Status BPOM "${requestedBpom}" tidak valid (pilihan yang sah: ${BOM_BPOM_STATUS_OPTIONS.join(", ")}).`
-      );
-    }
-  }
-  const rawLines = Array.isArray(raw?.lines) ? raw.lines : [];
-  const normalizedLines = [];
-  const seenCompSkus = /* @__PURE__ */ new Set();
-  if (rawLines.length === 0) {
-    pushIssue(
-      "bom_line_ids/product_id",
-      "NO_COMPONENTS",
-      "BoM wajib memiliki minimal 1 baris komponen."
-    );
-  } else {
-    for (const line of rawLines) {
-      const lineRow = Number.isFinite(line?.rowNumber) && line.rowNumber > 0 ? Math.floor(line.rowNumber) : rowNumber;
-      const compRef = cleanCellString(line?.componentRef);
-      let compSku = "";
-      const compExtract = extractSkuFromBracketRef(compRef);
-      if (!compExtract.ok) {
-        pushIssue("bom_line_ids/product_id", "MISSING_COMPONENT_SKU", compExtract.reason, lineRow);
-      } else {
-        const fcCompRef = checkTextFormulaInjection(compRef);
-        const fcCompSku = checkTextFormulaInjection(compExtract.sku);
-        if (!fcCompRef.ok) pushIssue("bom_line_ids/product_id", "FORMULA_INJECTION", fcCompRef.reason, lineRow);
-        else if (!fcCompSku.ok) pushIssue("bom_line_ids/product_id", "FORMULA_INJECTION", fcCompSku.reason, lineRow);
-        else {
-          compSku = compExtract.sku;
-          const lowerComp = compSku.toLowerCase();
-          if (productSku && lowerComp === productSku.toLowerCase()) {
-            pushIssue(
-              "bom_line_ids/product_id",
-              "SELF_COMPONENT",
-              `Komponen "${compSku}" tidak boleh sama dengan produk jadi BoM.`,
-              lineRow
-            );
-          } else if (seenCompSkus.has(lowerComp)) {
-            pushIssue(
-              "bom_line_ids/product_id",
-              "DUPLICATE_COMPONENT",
-              `Komponen SKU "${compSku}" duplikat di dalam satu BoM.`,
-              lineRow
-            );
-          } else {
-            seenCompSkus.add(lowerComp);
-          }
-        }
-      }
-      const rawLineQty = cleanCellString(line?.qty);
-      let lineQtyNum = 0;
-      if (!rawLineQty) {
-        pushIssue(
-          "bom_line_ids/product_qty",
-          "REQUIRED",
-          "Kuantitas komponen (bom_line_ids/product_qty) wajib diisi dan > 0.",
-          lineRow
-        );
-      } else {
-        const lqRes = parseImportNumber(rawLineQty, numberFormat);
-        if (!lqRes.ok) {
-          pushIssue("bom_line_ids/product_qty", "INVALID_NUMBER", lqRes.reason, lineRow);
-        } else {
-          const cleaned = cleanFloatNoise(lqRes.value);
-          if (cleaned <= 0) {
-            pushIssue(
-              "bom_line_ids/product_qty",
-              "NON_POSITIVE",
-              "Kuantitas komponen harus lebih dari 0.",
-              lineRow
-            );
-          } else if (hasMoreDecimalsThan(cleaned, 3)) {
-            pushIssue(
-              "bom_line_ids/product_qty",
-              "TOO_MANY_DECIMALS",
-              "Kuantitas komponen maksimal 3 angka desimal (NUMERIC(12,3)).",
-              lineRow
-            );
-          } else {
-            lineQtyNum = Math.round(cleaned * 1e3) / 1e3;
-          }
-        }
-      }
-      const rawLineUom = cleanCellString(line?.uom);
-      const lineUom = normalizeImportUom(rawLineUom);
-      if (!rawLineUom) {
-        pushIssue(
-          "bom_line_ids/product_uom_id",
-          "INVALID_UOM",
-          "Satuan komponen (bom_line_ids/product_uom_id) wajib diisi.",
-          lineRow
-        );
-      } else {
-        const fc = checkTextFormulaInjection(rawLineUom);
-        if (!fc.ok) pushIssue("bom_line_ids/product_uom_id", "FORMULA_INJECTION", fc.reason, lineRow);
-        else if (!lineUom) {
-          pushIssue(
-            "bom_line_ids/product_uom_id",
-            "INVALID_UOM",
-            `Satuan komponen "${rawLineUom}" tidak dikenali dalam kamus UoM.`,
-            lineRow
-          );
-        }
-      }
-      if (compSku && lineQtyNum > 0 && lineUom) {
-        normalizedLines.push({
-          rowNumber: lineRow,
-          componentRef: compRef,
-          componentSku: compSku,
-          qty: lineQtyNum,
-          uom: lineUom
-        });
-      }
-    }
-  }
-  if (issues.length > 0 || !productSku || !uom || !bomType || !dosageForm || !bpomStatus) {
-    return { ok: false, issues };
-  }
-  return {
-    ok: true,
-    issues: [],
-    data: {
-      rowNumber,
-      externalId,
-      productRef,
-      productSku,
-      qty,
-      uom,
-      bomType,
-      dosageForm,
-      dosageFormFromFile,
-      bpomStatus,
-      bpomStatusFromFile,
-      lines: normalizedLines,
-      isShared: Boolean(options?.shareToAllCompanies)
-    }
-  };
-}
-function normalizedUomMatchesProduct(importUom, erpUom) {
-  const imp = normalizeImportUom(importUom) || importUom.trim().toLowerCase();
-  const erp = normalizeImportUom(erpUom) || erpUom.trim().toLowerCase();
-  return imp === erp;
-}
-function allocateBomCode(sku, usedCodesLower) {
-  const base = `BOM-${sku.trim().toUpperCase()}`;
-  if (!usedCodesLower.has(base.toLowerCase())) return base;
-  let seq = 2;
-  while (usedCodesLower.has(`${base}-${seq}`.toLowerCase())) {
-    seq++;
-  }
-  return `${base}-${seq}`;
-}
-function buildCsvTemplateString(entity) {
-  if (entity === "partners") {
-    const header2 = PARTNER_TEMPLATE_HEADERS.join(",");
-    const example2 = [
-      "__export__.res_partner_101_abcd1234",
-      '"PT Contoh Mitra Herbal"',
-      "client",
-      "+6281234567890",
-      "info@contohmitra.co.id",
-      "Jakarta",
-      '"Jl. Industri Raya No. 10"',
-      "01.234.567.8-901.000",
-      "TR",
-      '"Contoh baris - hapus sebelum impor"'
-    ].join(",");
-    return `\uFEFF${header2}
-${example2}
-`;
-  }
-  if (entity === "boms") {
-    const header2 = BOM_TEMPLATE_HEADERS.join(",");
-    const row1 = [
-      "__export__.mrp_bom_9001_contoh01",
-      '"[CONTOH-FG-001] Kapsul Herbal Fiktif 500mg"',
-      "10.0",
-      "Pcs",
-      "Manufacture this product",
-      "",
-      "",
-      '"[CONTOH-BB-001] Ekstrak Kunyit Fiktif"',
-      "500.0",
-      "g"
-    ].join(",");
-    const row2 = [
-      "",
-      "",
-      "",
-      "",
-      "",
-      "",
-      "",
-      '"[CONTOH-BK-001] Botol HDPE 100ml Fiktif"',
-      "10.0",
-      "Pcs"
-    ].join(",");
-    const row3 = [
-      "",
-      "",
-      "",
-      "",
-      "",
-      "",
-      "",
-      '"[CONTOH-BK-002] Stiker Label Fiktif"',
-      "10.0",
-      "Pcs"
-    ].join(",");
-    return `\uFEFF${header2}
-${row1}
-${row2}
-${row3}
-`;
-  }
-  const header = PRODUCT_TEMPLATE_HEADERS.join(",");
-  const example = [
-    "__export__.product_template_9999_contoh01",
-    "CONTOH-FG-001",
-    '"CONTOH - Kapsul Herbal Fiktif 500mg"',
-    "Storable Product",
-    '"All / Saleable / Produk Jadi"',
-    "factory",
-    "",
-    "Unit(s)",
-    "45000.0",
-    "25000",
-    "IDR",
-    "100",
-    "By Lots",
-    "",
-    "true",
-    "true",
-    "11.00",
-    "11.00",
-    "8990000000001",
-    "contoh,herbal",
-    '"CONTOH BARIS FIKTIF - hapus atau ganti sebelum impor"'
-  ].join(",");
-  return `\uFEFF${header}
-${example}
-`;
-}
 
 // src/server/import/service.ts
 var import_node_crypto4 = __toESM(require("node:crypto"), 1);

@@ -7,6 +7,7 @@ import {
   bomLines,
   boms,
   clientMaterialReceipts,
+  companies,
   componentPickingLines,
   customerDeliveryOrderLines,
   deliveryInstructionLines,
@@ -53,6 +54,11 @@ import {
   type LookupEntity,
   type LookupSource,
 } from './lookup.ts';
+import {
+  BOM_BPOM_STATUS_OPTIONS,
+  BOM_DOSAGE_FORM_OPTIONS,
+  BOM_TEMPLATE_HEADERS,
+} from './import/normalize.ts';
 
 // ============================================================================
 // CONSTANTS & FEATURE FLAG (Default: OFF until staging verified)
@@ -63,6 +69,8 @@ export const WORKSPACE_PAGE_SIZE_OPTIONS = [30, 50, 100] as const;
 export const WORKSPACE_MAX_PAGE_SIZE = 100;
 export const PRODUCT_LIST_PAGE_SIZE = 80;
 export const PRODUCT_BULK_MAX_IDS = 5_000;
+export const BOM_LIST_PAGE_SIZE = 80;
+export const BOM_BULK_MAX_IDS = 5_000;
 export const WORKSPACE_MAX_OFFSET = 500_000;
 export const WORKSPACE_MAX_QUERY_LEN = 100;
 
@@ -384,6 +392,317 @@ export function formatProductDeleteBlockedMessage(
     .join('; ');
   const extra = blocked.length > 5 ? ` dan ${blocked.length - 5} produk lainnya` : '';
   return `${blocked.length} produk tidak dapat dihapus karena masih digunakan di transaksi/dokumen: ${preview}${extra}. Gunakan fitur Arsipkan sebagai gantinya.`;
+}
+
+// ============================================================================
+// BOM LIST PARAMS, DELETE GUARDS & ROUND-TRIP CSV EXPORT (pure helpers)
+// ============================================================================
+
+export type BomStatusFilter = 'active' | 'draft' | 'archived';
+export type BomTypeFilter = 'manufacture' | 'kit' | 'subcontract';
+export type BomGroupByKey = '' | 'product_category' | 'bom_type' | 'dosage_form' | 'bpom_status';
+
+export interface ParsedBomListParams {
+  search: string;
+  page: number;
+  pageSize: number;
+  limit: number;
+  offset: number;
+  statuses: BomStatusFilter[];
+  bomTypes: BomTypeFilter[];
+  dosageForms: string[];
+  bpomStatuses: string[];
+  groupBy: BomGroupByKey;
+  activeOnly: boolean;
+  productId: number | null;
+}
+
+const VALID_BOM_STATUS_FILTERS = new Set<BomStatusFilter>(['active', 'draft', 'archived']);
+const VALID_BOM_TYPE_FILTERS = new Set<BomTypeFilter>(['manufacture', 'kit', 'subcontract']);
+const VALID_BOM_GROUP_BY = new Set<BomGroupByKey>([
+  'product_category',
+  'bom_type',
+  'dosage_form',
+  'bpom_status',
+]);
+
+function canonicalOptionMap(options: readonly string[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const opt of options) map.set(opt.toLowerCase(), opt);
+  return map;
+}
+
+const BOM_DOSAGE_CANONICAL = canonicalOptionMap(BOM_DOSAGE_FORM_OPTIONS);
+const BOM_BPOM_CANONICAL = canonicalOptionMap(BOM_BPOM_STATUS_OPTIONS);
+
+function pushCanonicalCsv(raw: string, map: Map<string, string>, target: Set<string>): void {
+  for (const part of raw.split(',')) {
+    const key = part.trim().replace(/\s+/g, ' ').toLowerCase();
+    const match = map.get(key);
+    if (match) target.add(match);
+  }
+}
+
+export function parseBomListParams(query: Record<string, unknown>): ParsedBomListParams {
+  const rawSearch =
+    typeof query.search === 'string' && query.search.trim()
+      ? query.search
+      : typeof query.q === 'string'
+        ? query.q
+        : '';
+  const search = rawSearch.trim().slice(0, WORKSPACE_MAX_QUERY_LEN);
+
+  const rawPageSize = query.pageSize !== undefined && query.pageSize !== '' ? query.pageSize : query.limit;
+  let pageSize = BOM_LIST_PAGE_SIZE;
+  if (rawPageSize !== undefined && rawPageSize !== null && rawPageSize !== '') {
+    const num = Number(rawPageSize);
+    if (Number.isFinite(num) && Math.trunc(num) >= 1) {
+      pageSize = Math.min(WORKSPACE_MAX_PAGE_SIZE, Math.trunc(num));
+    }
+  }
+
+  let page = 1;
+  let offset = 0;
+  if (query.page !== undefined && query.page !== null && query.page !== '') {
+    const rawPage = Number(query.page);
+    if (Number.isFinite(rawPage) && Math.trunc(rawPage) >= 1) {
+      page = Math.trunc(rawPage);
+      offset = Math.min(WORKSPACE_MAX_OFFSET, (page - 1) * pageSize);
+    }
+  } else if (query.offset !== undefined && query.offset !== null && query.offset !== '') {
+    const rawOffset = Number(query.offset);
+    if (Number.isFinite(rawOffset) && rawOffset >= 0) {
+      offset = Math.min(WORKSPACE_MAX_OFFSET, Math.trunc(rawOffset));
+      page = Math.floor(offset / pageSize) + 1;
+    }
+  }
+
+  const statuses = new Set<BomStatusFilter>();
+  const bomTypes = new Set<BomTypeFilter>();
+  const dosageForms = new Set<string>();
+  const bpomStatuses = new Set<string>();
+
+  if (typeof query.filter === 'string' && query.filter.trim()) {
+    for (const tokenRaw of query.filter.split(',')) {
+      const token = tokenRaw.trim();
+      const lower = token.toLowerCase();
+      if (VALID_BOM_STATUS_FILTERS.has(lower as BomStatusFilter)) {
+        statuses.add(lower as BomStatusFilter);
+      } else if (lower.startsWith('type_')) {
+        const tVal = lower.slice(5) as BomTypeFilter;
+        if (VALID_BOM_TYPE_FILTERS.has(tVal)) bomTypes.add(tVal);
+      } else if (lower.startsWith('dosage_')) {
+        const dMatch = BOM_DOSAGE_CANONICAL.get(token.slice(7).trim().replace(/\s+/g, ' ').toLowerCase());
+        if (dMatch) dosageForms.add(dMatch);
+      } else if (lower.startsWith('bpom_')) {
+        const bMatch = BOM_BPOM_CANONICAL.get(token.slice(5).trim().replace(/\s+/g, ' ').toLowerCase());
+        if (bMatch) bpomStatuses.add(bMatch);
+      }
+    }
+  }
+
+  if (typeof query.status === 'string' && query.status.trim()) {
+    for (const part of query.status.split(',')) {
+      const v = part.trim().toLowerCase() as BomStatusFilter;
+      if (VALID_BOM_STATUS_FILTERS.has(v)) statuses.add(v);
+    }
+  }
+  if (typeof query.bomType === 'string' && query.bomType.trim()) {
+    for (const part of query.bomType.split(',')) {
+      const v = part.trim().toLowerCase() as BomTypeFilter;
+      if (VALID_BOM_TYPE_FILTERS.has(v)) bomTypes.add(v);
+    }
+  }
+  if (typeof query.dosageForm === 'string' && query.dosageForm.trim()) {
+    pushCanonicalCsv(query.dosageForm, BOM_DOSAGE_CANONICAL, dosageForms);
+  }
+  if (typeof query.bpomStatus === 'string' && query.bpomStatus.trim()) {
+    pushCanonicalCsv(query.bpomStatus, BOM_BPOM_CANONICAL, bpomStatuses);
+  }
+
+  const rawGroupBy = typeof query.groupBy === 'string' ? query.groupBy.trim().toLowerCase() : '';
+  const groupBy: BomGroupByKey = VALID_BOM_GROUP_BY.has(rawGroupBy as BomGroupByKey)
+    ? (rawGroupBy as BomGroupByKey)
+    : '';
+
+  const activeOnly = parseBoolParam(query.activeOnly);
+  const rawProdId = Number(query.productId);
+  const productId = Number.isInteger(rawProdId) && rawProdId > 0 ? rawProdId : null;
+
+  return {
+    search,
+    page,
+    pageSize,
+    limit: pageSize,
+    offset,
+    statuses: Array.from(statuses),
+    bomTypes: Array.from(bomTypes),
+    dosageForms: Array.from(dosageForms),
+    bpomStatuses: Array.from(bpomStatuses),
+    groupBy,
+    activeOnly,
+    productId,
+  };
+}
+
+// All business-document FK references to boms.id that MUST block deletion with HTTP 409.
+// Child tables owned by the BoM (bom_lines, bom_byproducts, bom_change_log, bom_operations)
+// are deleted along with the BoM.
+export const BOM_REFERENCE_SOURCES = [
+  { key: 'manufacturing_orders', label: 'Manufacturing Order' },
+  { key: 'sales_orders', label: 'Sales Order' },
+  { key: 'sales_order_lines', label: 'Sales Order' },
+  { key: 'mo_unbuilds', label: 'Unbuild' },
+] as const;
+
+export interface BomDeleteBlockedItem {
+  bomId: number;
+  code: string;
+  productName: string;
+  usedBy: string[];
+}
+
+export function evaluateBomDeleteBlockedItems(
+  targetBoms: Array<{ id: number; code: string; productName: string }>,
+  referenceHits: Array<{ bomId: number; docLabel: string }>
+): BomDeleteBlockedItem[] {
+  const refsByBom = new Map<number, Set<string>>();
+  for (const hit of referenceHits) {
+    if (!Number.isInteger(hit.bomId) || hit.bomId <= 0 || !hit.docLabel) continue;
+    let set = refsByBom.get(hit.bomId);
+    if (!set) {
+      set = new Set<string>();
+      refsByBom.set(hit.bomId, set);
+    }
+    set.add(hit.docLabel);
+  }
+  const blocked: BomDeleteBlockedItem[] = [];
+  for (const b of targetBoms) {
+    const used = refsByBom.get(b.id);
+    if (used && used.size > 0) {
+      blocked.push({
+        bomId: b.id,
+        code: b.code,
+        productName: b.productName,
+        usedBy: Array.from(used),
+      });
+    }
+  }
+  return blocked;
+}
+
+export function formatBomDeleteBlockedMessage(blocked: BomDeleteBlockedItem[]): string {
+  if (blocked.length === 0) return '';
+  if (blocked.length === 1) {
+    const item = blocked[0];
+    return `BoM ${item.code} (${item.productName}) tidak dapat dihapus karena masih digunakan di: ${item.usedBy.join(', ')}. Gunakan fitur Arsipkan sebagai gantinya.`;
+  }
+  const preview = blocked
+    .slice(0, 5)
+    .map((item) => `${item.code} (${item.usedBy.join(', ')})`)
+    .join('; ');
+  const extra = blocked.length > 5 ? ` dan ${blocked.length - 5} BoM lainnya` : '';
+  return `${blocked.length} BoM tidak dapat dihapus karena masih digunakan di transaksi/dokumen: ${preview}${extra}. Gunakan fitur Arsipkan sebagai gantinya.`;
+}
+
+export interface BomExportRecord {
+  id: number;
+  externalId?: string | null;
+  code: string;
+  productSku: string;
+  productName: string;
+  batchSize: string | number;
+  uom: string;
+  bomType: string;
+  dosageForm: string;
+  bpomStatus: string;
+  lines: Array<{
+    componentSku: string;
+    componentName: string;
+    qtyPerBatch: string | number;
+    componentUom: string;
+  }>;
+}
+
+function csvEscapeCell(val: unknown): string {
+  const s = val === null || val === undefined ? '' : String(val);
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function formatBomTypeForOdooExport(bomType: string): string {
+  const lower = String(bomType || 'manufacture').trim().toLowerCase();
+  if (lower === 'kit' || lower === 'phantom') return 'Kit';
+  if (lower === 'subcontract' || lower === 'subcontracting') return 'Subcontracting';
+  return 'Manufacture this product';
+}
+
+export function formatBomExportCsv(rows: BomExportRecord[]): string {
+  const linesOut: string[] = [BOM_TEMPLATE_HEADERS.map(csvEscapeCell).join(',')];
+  for (const bom of rows) {
+    const extId = (bom.externalId && bom.externalId.trim()) || bom.code;
+    const productRef = `[${bom.productSku}] ${bom.productName}`;
+    const qtyNum = Number(bom.batchSize);
+    const qtyStr = Number.isFinite(qtyNum) ? String(qtyNum) : String(bom.batchSize || '');
+    const typeLabel = formatBomTypeForOdooExport(bom.bomType);
+    const comps = bom.lines || [];
+
+    if (comps.length === 0) {
+      linesOut.push(
+        [
+          extId,
+          productRef,
+          qtyStr,
+          bom.uom,
+          typeLabel,
+          bom.dosageForm,
+          bom.bpomStatus,
+          '',
+          '',
+          '',
+        ]
+          .map(csvEscapeCell)
+          .join(',')
+      );
+      continue;
+    }
+
+    for (let i = 0; i < comps.length; i++) {
+      const comp = comps[i];
+      const compRef = `[${comp.componentSku}] ${comp.componentName}`;
+      const compQtyNum = Number(comp.qtyPerBatch);
+      const compQtyStr = Number.isFinite(compQtyNum)
+        ? String(compQtyNum)
+        : String(comp.qtyPerBatch || '');
+      if (i === 0) {
+        linesOut.push(
+          [
+            extId,
+            productRef,
+            qtyStr,
+            bom.uom,
+            typeLabel,
+            bom.dosageForm,
+            bom.bpomStatus,
+            compRef,
+            compQtyStr,
+            comp.componentUom,
+          ]
+            .map(csvEscapeCell)
+            .join(',')
+        );
+      } else {
+        linesOut.push(
+          ['', '', '', '', '', '', '', compRef, compQtyStr, comp.componentUom]
+            .map(csvEscapeCell)
+            .join(',')
+        );
+      }
+    }
+  }
+  return `\uFEFF${linesOut.join('\n')}\n`;
 }
 
 export function buildPaginatedResponse<
@@ -1184,7 +1503,177 @@ export function registerPaginatedListRoutes(app: express.Express) {
     })
   );
 
-  // GET /api/boms?q=&activeOnly=&productId=&limit=30&offset=0&source=manufacturing
+  // Helper: SQL filter conditions for BoM list/export/bulk actions
+  const buildBomsFilterConditions = (
+    scope: LookupCompanyScope,
+    params: ParsedBomListParams
+  ): SQL[] => {
+    const conditions: SQL[] = [
+      eq(boms.userId, scope.workspaceUserId),
+      or(inArray(boms.companyId, scope.scopeCompanyIds), eq(boms.isShared, true))!,
+      eq(products.userId, scope.workspaceUserId),
+      or(inArray(products.companyId, scope.scopeCompanyIds), eq(products.isShared, true))!,
+    ];
+    if (params.productId) {
+      conditions.push(eq(boms.productId, params.productId));
+    }
+    if (params.activeOnly) {
+      conditions.push(eq(boms.isActive, true));
+    } else if (params.statuses.length === 0) {
+      // Hide archived BoMs by default (matches Odoo 17/18 BoM list behavior)
+      conditions.push(ne(boms.versionStatus, 'archived'));
+    } else {
+      const statusConds: SQL[] = [];
+      for (const st of params.statuses) {
+        if (st === 'active') {
+          statusConds.push(and(eq(boms.isActive, true), ne(boms.versionStatus, 'archived'))!);
+        } else if (st === 'draft') {
+          statusConds.push(eq(boms.versionStatus, 'draft'));
+        } else if (st === 'archived') {
+          statusConds.push(eq(boms.versionStatus, 'archived'));
+        }
+      }
+      if (statusConds.length === 1) conditions.push(statusConds[0]);
+      else if (statusConds.length > 1) conditions.push(or(...statusConds)!);
+    }
+    if (params.bomTypes.length === 1) {
+      conditions.push(eq(boms.bomType, params.bomTypes[0]));
+    } else if (params.bomTypes.length > 1) {
+      conditions.push(inArray(boms.bomType, params.bomTypes));
+    }
+    if (params.dosageForms.length === 1) {
+      conditions.push(eq(boms.dosageForm, params.dosageForms[0]));
+    } else if (params.dosageForms.length > 1) {
+      conditions.push(inArray(boms.dosageForm, params.dosageForms));
+    }
+    if (params.bpomStatuses.length === 1) {
+      conditions.push(eq(boms.bpomStatus, params.bpomStatuses[0]));
+    } else if (params.bpomStatuses.length > 1) {
+      conditions.push(inArray(boms.bpomStatus, params.bpomStatuses));
+    }
+    if (params.search.length >= 1) {
+      const contains = `%${escapeLikePattern(params.search)}%`;
+      conditions.push(
+        or(
+          ilike(boms.code, contains),
+          ilike(products.name, contains),
+          ilike(products.sku, contains)
+        )!
+      );
+    }
+    return conditions;
+  };
+
+  const resolveTargetBomsForBulkAction = async (
+    scope: LookupCompanyScope,
+    body: Record<string, unknown>
+  ): Promise<Array<{ id: number; code: string; productName: string }>> => {
+    const selectAll = Boolean(body.selectAll);
+    if (selectAll) {
+      const rawFilters =
+        body.filters && typeof body.filters === 'object'
+          ? (body.filters as Record<string, unknown>)
+          : {};
+      const params = parseBomListParams(rawFilters);
+      const whereClause = and(...buildBomsFilterConditions(scope, params))!;
+      return db
+        .select({
+          id: boms.id,
+          code: boms.code,
+          productName: products.name,
+        })
+        .from(boms)
+        .innerJoin(products, eq(boms.productId, products.id))
+        .where(whereClause)
+        .limit(BOM_BULK_MAX_IDS);
+    }
+
+    const rawIds = Array.isArray(body.bomIds) ? body.bomIds : [];
+    const ids = Array.from(
+      new Set(
+        rawIds
+          .map((v) => Number(v))
+          .filter((n) => Number.isInteger(n) && n > 0)
+          .slice(0, BOM_BULK_MAX_IDS)
+      )
+    );
+    if (ids.length === 0) return [];
+    return db
+      .select({
+        id: boms.id,
+        code: boms.code,
+        productName: products.name,
+      })
+      .from(boms)
+      .innerJoin(products, eq(boms.productId, products.id))
+      .where(
+        and(
+          eq(boms.userId, scope.workspaceUserId),
+          or(inArray(boms.companyId, scope.scopeCompanyIds), eq(boms.isShared, true))!,
+          inArray(boms.id, ids)
+        )
+      );
+  };
+
+  const collectBomReferenceHits = async (
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    bomIds: number[]
+  ): Promise<Array<{ bomId: number; docLabel: string }>> => {
+    if (bomIds.length === 0) return [];
+    const hits: Array<{ bomId: number; docLabel: string }> = [];
+    const checks: Array<{
+      docLabel: string;
+      query: () => Promise<Array<{ bomId: number | null }>>;
+    }> = [
+      {
+        docLabel: 'Manufacturing Order',
+        query: () =>
+          tx
+            .select({ bomId: manufacturingOrders.bomId })
+            .from(manufacturingOrders)
+            .where(inArray(manufacturingOrders.bomId, bomIds))
+            .groupBy(manufacturingOrders.bomId),
+      },
+      {
+        docLabel: 'Sales Order',
+        query: () =>
+          tx
+            .select({ bomId: salesOrders.bomId })
+            .from(salesOrders)
+            .where(inArray(salesOrders.bomId, bomIds))
+            .groupBy(salesOrders.bomId),
+      },
+      {
+        docLabel: 'Sales Order',
+        query: () =>
+          tx
+            .select({ bomId: salesOrderLines.bomId })
+            .from(salesOrderLines)
+            .where(inArray(salesOrderLines.bomId, bomIds))
+            .groupBy(salesOrderLines.bomId),
+      },
+      {
+        docLabel: 'Unbuild',
+        query: () =>
+          tx
+            .select({ bomId: moUnbuilds.bomId })
+            .from(moUnbuilds)
+            .where(inArray(moUnbuilds.bomId, bomIds))
+            .groupBy(moUnbuilds.bomId),
+      },
+    ];
+    for (const check of checks) {
+      const rows = await check.query();
+      for (const r of rows) {
+        if (typeof r.bomId === 'number' && r.bomId > 0) {
+          hits.push({ bomId: r.bomId, docLabel: check.docLabel });
+        }
+      }
+    }
+    return hits;
+  };
+
+  // GET /api/boms?page=1&pageSize=80&search=&filter=&groupBy=&source=manufacturing
   app.get(
     '/api/boms',
     requireAuth,
@@ -1193,32 +1682,21 @@ export function registerPaginatedListRoutes(app: express.Express) {
     withCompanyContext(async (req: AuthRequest, res: Response) => {
       try {
         const scope = getRequestScope(req);
-        const params = parseListPaginationParams(req.query as Record<string, unknown>);
+        const params = parseBomListParams(req.query as Record<string, unknown>);
+        const whereClause = and(...buildBomsFilterConditions(scope, params))!;
 
-        const conditions: SQL[] = [
-          eq(boms.userId, scope.workspaceUserId),
-          or(inArray(boms.companyId, scope.scopeCompanyIds), eq(boms.isShared, true))!,
-          eq(products.userId, scope.workspaceUserId),
-          or(inArray(products.companyId, scope.scopeCompanyIds), eq(products.isShared, true))!,
-        ];
-        if (params.productId) {
-          conditions.push(eq(boms.productId, params.productId));
+        const orderByCols: SQL[] = [];
+        if (params.groupBy === 'product_category') {
+          orderByCols.push(asc(products.category));
+        } else if (params.groupBy === 'bom_type') {
+          orderByCols.push(asc(boms.bomType));
+        } else if (params.groupBy === 'dosage_form') {
+          orderByCols.push(asc(boms.dosageForm));
+        } else if (params.groupBy === 'bpom_status') {
+          orderByCols.push(asc(boms.bpomStatus));
         }
-        if (params.activeOnly) {
-          conditions.push(eq(boms.isActive, true));
-        }
-        if (params.q.length >= 1) {
-          const contains = `%${escapeLikePattern(params.q)}%`;
-          conditions.push(
-            or(
-              ilike(boms.code, contains),
-              ilike(products.name, contains),
-              ilike(products.sku, contains)
-            )!
-          );
-        }
+        orderByCols.push(desc(boms.isActive), desc(boms.id));
 
-        const whereClause = and(...conditions)!;
         const [rows, totalRows] = await Promise.all([
           db
             .select({
@@ -1230,6 +1708,7 @@ export function registerPaginatedListRoutes(app: express.Express) {
               productId: boms.productId,
               productName: products.name,
               productSku: products.sku,
+              productCategory: products.category,
               uom: products.uom,
               clientId: boms.clientId,
               batchSize: boms.batchSize,
@@ -1238,12 +1717,16 @@ export function registerPaginatedListRoutes(app: express.Express) {
               bomType: boms.bomType,
               maklonFeePerUnit: boms.maklonFeePerUnit,
               companyId: boms.companyId,
+              companyName: companies.shortName,
+              companyCode: companies.code,
               isShared: boms.isShared,
+              externalId: boms.externalId,
             })
             .from(boms)
             .innerJoin(products, eq(boms.productId, products.id))
+            .leftJoin(companies, eq(boms.companyId, companies.id))
             .where(whereClause)
-            .orderBy(desc(boms.isActive), desc(boms.id))
+            .orderBy(...orderByCols)
             .limit(params.limit)
             .offset(params.offset),
           db
@@ -1254,10 +1737,259 @@ export function registerPaginatedListRoutes(app: express.Express) {
         ]);
 
         const total = Number(totalRows[0]?.count ?? 0);
-        return res.json(buildPaginatedResponse(rows, total, params.limit, params.offset));
+        return res.json(
+          buildPaginatedResponse(rows, total, params.limit, params.offset, {
+            page: params.page,
+            pageSize: params.pageSize,
+            groupBy: params.groupBy,
+          })
+        );
       } catch (error) {
         console.error('Paginated boms error:', error);
         return res.status(500).json({ error: 'Gagal memuat daftar BoM.' });
+      }
+    })
+  );
+
+  // POST /api/boms/export — Round-trip CSV matching Import BoM format (incl. dosage_form & bpom_status)
+  app.post(
+    '/api/boms/export',
+    requireAuth,
+    requireCompanyContext(),
+    requireStrictEntitySourcePermission('boms', 'manufacturing'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const scope = getRequestScope(req);
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+        const targets = await resolveTargetBomsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: 'Tidak ada BoM yang dipilih untuk diekspor.' });
+        }
+        const ids = targets.map((t) => t.id);
+
+        const [bomRows, lineRows] = await Promise.all([
+          db
+            .select({
+              id: boms.id,
+              externalId: boms.externalId,
+              code: boms.code,
+              productSku: products.sku,
+              productName: products.name,
+              batchSize: boms.batchSize,
+              uom: products.uom,
+              bomType: boms.bomType,
+              dosageForm: boms.dosageForm,
+              bpomStatus: boms.bpomStatus,
+            })
+            .from(boms)
+            .innerJoin(products, eq(boms.productId, products.id))
+            .where(
+              and(
+                eq(boms.userId, scope.workspaceUserId),
+                or(inArray(boms.companyId, scope.scopeCompanyIds), eq(boms.isShared, true))!,
+                inArray(boms.id, ids)
+              )
+            )
+            .orderBy(asc(boms.code), asc(boms.id)),
+          db
+            .select({
+              bomId: bomLines.bomId,
+              componentSku: products.sku,
+              componentName: products.name,
+              qtyPerBatch: bomLines.qtyPerBatch,
+              componentUom: products.uom,
+            })
+            .from(bomLines)
+            .innerJoin(products, eq(bomLines.componentId, products.id))
+            .where(inArray(bomLines.bomId, ids))
+            .orderBy(asc(bomLines.id)),
+        ]);
+
+        const linesByBom = new Map<number, BomExportRecord['lines']>();
+        for (const ln of lineRows) {
+          let list = linesByBom.get(ln.bomId);
+          if (!list) {
+            list = [];
+            linesByBom.set(ln.bomId, list);
+          }
+          list.push({
+            componentSku: ln.componentSku,
+            componentName: ln.componentName,
+            qtyPerBatch: ln.qtyPerBatch,
+            componentUom: ln.componentUom,
+          });
+        }
+
+        const csvRecords: BomExportRecord[] = bomRows.map((b) => ({
+          ...b,
+          lines: linesByBom.get(b.id) || [],
+        }));
+        const csvContent = formatBomExportCsv(csvRecords);
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="boms_export.csv"');
+        return res.status(200).send(csvContent);
+      } catch (error) {
+        console.error('Export boms error:', error);
+        return res.status(500).json({ error: 'Gagal mengekspor daftar BoM.' });
+      }
+    })
+  );
+
+  // POST /api/boms/bulk-archive
+  app.post(
+    '/api/boms/bulk-archive',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'create_mo'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const scope = getRequestScope(req);
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+        const targets = await resolveTargetBomsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: 'Tidak ada BoM yang dipilih.' });
+        }
+        const ids = targets.map((t) => t.id);
+        const updated = await db
+          .update(boms)
+          .set({ isActive: false, versionStatus: 'archived' })
+          .where(
+            and(
+              eq(boms.userId, scope.workspaceUserId),
+              or(inArray(boms.companyId, scope.scopeCompanyIds), eq(boms.isShared, true))!,
+              inArray(boms.id, ids)
+            )
+          )
+          .returning({ id: boms.id });
+
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: 'bulk_archive_boms',
+          entityType: 'bom',
+          summary: `Mengarsipkan ${updated.length} BoM`,
+          afterJson: JSON.stringify({
+            count: updated.length,
+            selectAll: Boolean(body.selectAll),
+            sampleIds: updated.slice(0, 20).map((r) => r.id),
+          }),
+        });
+        return res.json({ ok: true, count: updated.length });
+      } catch (error) {
+        console.error('Bulk archive boms error:', error);
+        return res.status(500).json({ error: 'Gagal mengarsipkan BoM.' });
+      }
+    })
+  );
+
+  // POST /api/boms/bulk-unarchive
+  app.post(
+    '/api/boms/bulk-unarchive',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'create_mo'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const scope = getRequestScope(req);
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+        const targets = await resolveTargetBomsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: 'Tidak ada BoM yang dipilih.' });
+        }
+        const ids = targets.map((t) => t.id);
+        const updated = await db
+          .update(boms)
+          .set({ isActive: true, versionStatus: 'active' })
+          .where(
+            and(
+              eq(boms.userId, scope.workspaceUserId),
+              or(inArray(boms.companyId, scope.scopeCompanyIds), eq(boms.isShared, true))!,
+              inArray(boms.id, ids)
+            )
+          )
+          .returning({ id: boms.id });
+
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: 'bulk_unarchive_boms',
+          entityType: 'bom',
+          summary: `Mengaktifkan kembali ${updated.length} BoM`,
+          afterJson: JSON.stringify({
+            count: updated.length,
+            selectAll: Boolean(body.selectAll),
+            sampleIds: updated.slice(0, 20).map((r) => r.id),
+          }),
+        });
+        return res.json({ ok: true, count: updated.length });
+      } catch (error) {
+        console.error('Bulk unarchive boms error:', error);
+        return res.status(500).json({ error: 'Gagal mengaktifkan kembali BoM.' });
+      }
+    })
+  );
+
+  // POST /api/boms/bulk-delete
+  app.post(
+    '/api/boms/bulk-delete',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'create_mo'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const scope = getRequestScope(req);
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+        const targets = await resolveTargetBomsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: 'Tidak ada BoM yang dipilih.' });
+        }
+
+        const result = await db.transaction(async (tx) => {
+          const ids = targets.map((t) => t.id);
+          const hits = await collectBomReferenceHits(tx, ids);
+          const blocked = evaluateBomDeleteBlockedItems(targets, hits);
+          if (blocked.length > 0) {
+            return { ok: false as const, blocked };
+          }
+          await tx.delete(bomLines).where(inArray(bomLines.bomId, ids));
+          const deleted = await tx
+            .delete(boms)
+            .where(
+              and(
+                eq(boms.userId, scope.workspaceUserId),
+                or(inArray(boms.companyId, scope.scopeCompanyIds), eq(boms.isShared, true))!,
+                inArray(boms.id, ids)
+              )
+            )
+            .returning({ id: boms.id, code: boms.code });
+          return { ok: true as const, deleted };
+        });
+
+        if (!result.ok) {
+          return res.status(409).json({
+            code: 'BOM_IN_USE',
+            error: formatBomDeleteBlockedMessage(result.blocked),
+            blockedBoms: result.blocked,
+          });
+        }
+
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: 'bulk_delete_boms',
+          entityType: 'bom',
+          summary: `Menghapus permanen ${result.deleted.length} BoM`,
+          afterJson: JSON.stringify({
+            count: result.deleted.length,
+            selectAll: Boolean(body.selectAll),
+            sampleCodes: result.deleted.slice(0, 20).map((r) => r.code),
+          }),
+        });
+        return res.json({ ok: true, count: result.deleted.length });
+      } catch (error) {
+        console.error('Bulk delete boms error:', error);
+        return res.status(500).json({ error: 'Gagal menghapus BoM.' });
       }
     })
   );
