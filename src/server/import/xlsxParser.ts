@@ -4,7 +4,7 @@
 // ============================================================================
 
 import ExcelJS from 'exceljs';
-import { IMPORT_MAX_FILE_BYTES, IMPORT_MAX_TOTAL_ROWS } from './normalize';
+import { IMPORT_MAX_FILE_BYTES, IMPORT_MAX_TOTAL_ROWS, normalizeHeaderKey } from './normalize';
 
 function formatExcelDate(d: Date): string {
   const y = d.getUTCFullYear();
@@ -58,13 +58,17 @@ export async function parseXlsxBufferServer(buffer: Buffer): Promise<{
   const headerRow = sheet.getRow(1);
   const headers: string[] = [];
   const colIndices: number[] = [];
+  const seenNormalizedHeaders = new Set<string>();
 
   headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
     const h = extractExcelCellValue(cell.value);
-    if (h) {
-      headers.push(h);
-      colIndices.push(colNumber);
-    }
+    if (!h) return;
+    // Duplicate headers (e.g. Odoo "id","id"): keep FIRST occurrence, ignore subsequent duplicates.
+    const norm = normalizeHeaderKey(h);
+    if (!norm || seenNormalizedHeaders.has(norm)) return;
+    seenNormalizedHeaders.add(norm);
+    headers.push(h);
+    colIndices.push(colNumber);
   });
 
   if (headers.length === 0) {

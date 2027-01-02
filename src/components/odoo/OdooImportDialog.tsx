@@ -14,7 +14,21 @@ import { apiRequest } from '../../lib/api';
 import { buildCsvBlob, triggerBlobDownload } from '../../lib/spreadsheetExport';
 import { useI18n } from '../../lib/i18n';
 
-export type OdooImportEntityType = 'partners' | 'products';
+export type OdooImportEntityType = 'partners' | 'products' | 'boms' | 'bom';
+
+const BOM_DOSAGE_FORM_OPTIONS = [
+  'Kapsul',
+  'Sirup',
+  'Teh Celup',
+  'Serbuk Instan',
+  'Minyak Balur',
+] as const;
+
+const BOM_BPOM_STATUS_OPTIONS = [
+  'Draft R&D',
+  'Uji Stabilitas',
+  'Terdaftar',
+] as const;
 
 interface ImportIssue {
   row: number;
@@ -28,6 +42,9 @@ interface ImportPreviewRow {
   rowNumber: number;
   externalId: string;
   label: string;
+  bomCode?: string;
+  productLabel?: string;
+  componentCount?: number;
   action: 'insert' | 'update' | 'skip' | 'error';
   matchedBy?: 'external_id' | 'sku_fallback' | null;
   note?: string;
@@ -101,6 +118,8 @@ export function OdooImportDialog({
 }: OdooImportDialogProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const apiEntity: 'partners' | 'products' | 'boms' = entity === 'bom' ? 'boms' : entity;
+  const isBom = apiEntity === 'boms';
 
   const [tab, setTab] = useState<'import' | 'history'>('import');
   const [fileName, setFileName] = useState('');
@@ -113,6 +132,8 @@ export function OdooImportDialog({
   const [allowSkuFallback, setAllowSkuFallback] = useState(false);
   const [confirmSkuFallback, setConfirmSkuFallback] = useState(false);
   const [roundUnitCost, setRoundUnitCost] = useState(false);
+  const [bomDosageForm, setBomDosageForm] = useState<string>('Kapsul');
+  const [bomBpomStatus, setBomBpomStatus] = useState<string>('Draft R&D');
 
   const [parsing, setParsing] = useState(false);
   const [previewing, setPreviewing] = useState(false);
@@ -152,6 +173,8 @@ export function OdooImportDialog({
     setAllowSkuFallback(false);
     setConfirmSkuFallback(false);
     setRoundUnitCost(false);
+    setBomDosageForm('Kapsul');
+    setBomBpomStatus('Draft R&D');
     setBatchCode(null);
     setPreviewRows([]);
     setPreviewIssues([]);
@@ -177,7 +200,7 @@ export function OdooImportDialog({
     setLoadingBatches(true);
     try {
       const res = await apiRequest<{ batches: ImportBatchRecord[] }>(
-        `/api/import/${entity}/batches`,
+        `/api/import/${apiEntity}/batches`,
         getToken
       );
       setBatches(Array.isArray(res.batches) ? res.batches : []);
@@ -186,14 +209,14 @@ export function OdooImportDialog({
     } finally {
       setLoadingBatches(false);
     }
-  }, [entity, getToken, t]);
+  }, [apiEntity, getToken, t]);
 
   useEffect(() => {
     if (!isOpen) return;
     setTab('import');
     resetImportState();
     setRollbackTarget(null);
-  }, [isOpen, entity, resetImportState]);
+  }, [isOpen, apiEntity, resetImportState]);
 
   useEffect(() => {
     if (isOpen && tab === 'history') {
@@ -204,7 +227,7 @@ export function OdooImportDialog({
   const handleDownloadTemplate = async () => {
     try {
       const token = await getToken();
-      const resp = await fetch(`/api/import/${entity}/template`, {
+      const resp = await fetch(`/api/import/${apiEntity}/template`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!resp.ok) {
@@ -212,7 +235,7 @@ export function OdooImportDialog({
         throw new Error(body?.error || t('import.err.downloadTemplate'));
       }
       const blob = await resp.blob();
-      triggerBlobDownload(blob, `${entity}_template.csv`);
+      triggerBlobDownload(blob, `${apiEntity}_template.csv`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('import.err.downloadTemplate');
       setErrorMsg(msg);
@@ -224,7 +247,7 @@ export function OdooImportDialog({
     const headers = ['row', 'external_id', 'field', 'code', 'message'];
     const dataRows = issues.map((it) => [it.row, it.externalId, it.field, it.code, it.message]);
     const blob = buildCsvBlob(headers, dataRows);
-    triggerBlobDownload(blob, `${prefix}_${entity}_${batchCode || 'report'}.csv`);
+    triggerBlobDownload(blob, `${prefix}_${apiEntity}_${batchCode || 'report'}.csv`);
   };
 
   const runPreview = useCallback(
@@ -235,6 +258,8 @@ export function OdooImportDialog({
         numFmt: 'en-US' | 'id-ID';
         skuFallback: boolean;
         roundCost: boolean;
+        dosageForm?: string;
+        bpomStatus?: string;
         headers?: string[];
       }
     ) => {
@@ -269,7 +294,7 @@ export function OdooImportDialog({
             summary: typeof previewSummary;
             rows: ImportPreviewRow[];
             issues: ImportIssue[];
-          }>(`/api/import/${entity}/preview`, getToken, {
+          }>(`/api/import/${apiEntity}/preview`, getToken, {
             method: 'POST',
             body: JSON.stringify({
               rows: chunk,
@@ -278,8 +303,10 @@ export function OdooImportDialog({
                 rowOffset: offset,
                 numberFormat: opts.numFmt,
                 shareToAllCompanies: opts.shareToAll,
-                allowSkuFallback: entity === 'products' ? opts.skuFallback : false,
-                roundUnitCost: entity === 'products' ? opts.roundCost : false,
+                allowSkuFallback: apiEntity === 'products' ? opts.skuFallback : false,
+                roundUnitCost: apiEntity === 'products' ? opts.roundCost : false,
+                dosageForm: isBom ? opts.dosageForm || bomDosageForm : undefined,
+                bpomStatus: isBom ? opts.bpomStatus || bomBpomStatus : undefined,
                 headers: opts.headers,
               },
             }),
@@ -322,7 +349,7 @@ export function OdooImportDialog({
         setProgressText('');
       }
     },
-    [entity, getToken, t]
+    [apiEntity, bomBpomStatus, bomDosageForm, getToken, isBom, t]
   );
 
   const handleFileChange = async (file: File | null) => {
@@ -348,7 +375,7 @@ export function OdooImportDialog({
         headers?: string[];
         totalRows: number;
         rows: Array<Record<string, unknown>>;
-      }>(`/api/import/${entity}/parse-file`, getToken, {
+      }>(`/api/import/${apiEntity}/parse-file`, getToken, {
         method: 'POST',
         body: JSON.stringify({ fileName: file.name, fileBase64 }),
       });
@@ -363,6 +390,8 @@ export function OdooImportDialog({
         numFmt: numberFormat,
         skuFallback: allowSkuFallback,
         roundCost: roundUnitCost,
+        dosageForm: bomDosageForm,
+        bpomStatus: bomBpomStatus,
         headers: fileHeaders,
       });
     } catch (err) {
@@ -407,7 +436,7 @@ export function OdooImportDialog({
           skipped: number;
           failed: number;
           issues: ImportIssue[];
-        }>(`/api/import/${entity}/commit`, getToken, {
+        }>(`/api/import/${apiEntity}/commit`, getToken, {
           method: 'POST',
           body: JSON.stringify({
             rows: chunk,
@@ -418,9 +447,11 @@ export function OdooImportDialog({
               rowOffset: offset,
               numberFormat,
               shareToAllCompanies,
-              allowSkuFallback: entity === 'products' ? allowSkuFallback : false,
-              confirmSkuFallback: entity === 'products' ? confirmSkuFallback : false,
-              roundUnitCost: entity === 'products' ? roundUnitCost : false,
+              allowSkuFallback: apiEntity === 'products' ? allowSkuFallback : false,
+              confirmSkuFallback: apiEntity === 'products' ? confirmSkuFallback : false,
+              roundUnitCost: apiEntity === 'products' ? roundUnitCost : false,
+              dosageForm: isBom ? bomDosageForm : undefined,
+              bpomStatus: isBom ? bomBpomStatus : undefined,
               chunkIndex: i,
               totalChunks,
             },
@@ -463,7 +494,7 @@ export function OdooImportDialog({
     setErrorMsg(null);
     try {
       const res = await apiRequest<{ batchCode: string; deletedCount: number }>(
-        `/api/import/${entity}/batches/${encodeURIComponent(rollbackTarget)}/rollback`,
+        `/api/import/${apiEntity}/batches/${encodeURIComponent(rollbackTarget)}/rollback`,
         getToken,
         { method: 'POST' }
       );
@@ -631,7 +662,7 @@ export function OdooImportDialog({
                   <span>{t('import.opt.shareAllCompanies')}</span>
                 </label>
 
-                {entity === 'products' && (
+                {apiEntity === 'products' && (
                   <>
                     <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200">
                       <span>{t('import.opt.numberFormat')}</span>
@@ -703,6 +734,95 @@ export function OdooImportDialog({
                     </label>
                   </>
                 )}
+
+                {isBom && (
+                  <>
+                    <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200">
+                      <span>{t('import.opt.numberFormat')}</span>
+                      <select
+                        value={numberFormat}
+                        disabled={isBusy}
+                        onChange={async (e) => {
+                          const next = e.target.value === 'id-ID' ? 'id-ID' : 'en-US';
+                          setNumberFormat(next);
+                          if (parsedRows.length > 0 && !commitResult) {
+                            await runPreview(parsedRows, {
+                              shareToAll: shareToAllCompanies,
+                              numFmt: next,
+                              skuFallback: false,
+                              roundCost: false,
+                              dosageForm: bomDosageForm,
+                              bpomStatus: bomBpomStatus,
+                              headers: parsedHeaders,
+                            });
+                          }
+                        }}
+                        className="px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs"
+                      >
+                        <option value="en-US">1,234.56 (Odoo)</option>
+                        <option value="id-ID">1.234,56 (Indonesia)</option>
+                      </select>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200">
+                      <span>{t('import.bom.dosageForm')}</span>
+                      <select
+                        value={bomDosageForm}
+                        disabled={isBusy}
+                        onChange={async (e) => {
+                          const next = e.target.value;
+                          setBomDosageForm(next);
+                          if (parsedRows.length > 0 && !commitResult) {
+                            await runPreview(parsedRows, {
+                              shareToAll: shareToAllCompanies,
+                              numFmt: numberFormat,
+                              skuFallback: false,
+                              roundCost: false,
+                              dosageForm: next,
+                              bpomStatus: bomBpomStatus,
+                              headers: parsedHeaders,
+                            });
+                          }
+                        }}
+                        className="px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs"
+                      >
+                        {BOM_DOSAGE_FORM_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200">
+                      <span>{t('import.bom.bpomStatus')}</span>
+                      <select
+                        value={bomBpomStatus}
+                        disabled={isBusy}
+                        onChange={async (e) => {
+                          const next = e.target.value;
+                          setBomBpomStatus(next);
+                          if (parsedRows.length > 0 && !commitResult) {
+                            await runPreview(parsedRows, {
+                              shareToAll: shareToAllCompanies,
+                              numFmt: numberFormat,
+                              skuFallback: false,
+                              roundCost: false,
+                              dosageForm: bomDosageForm,
+                              bpomStatus: next,
+                              headers: parsedHeaders,
+                            });
+                          }
+                        }}
+                        className="px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs"
+                      >
+                        {BOM_BPOM_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
               </div>
 
               {isBusy && (
@@ -746,7 +866,7 @@ export function OdooImportDialog({
                       {t('import.btn.downloadResult')}
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                  <div className={`grid grid-cols-2 ${isBom || commitResult.skipped > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-2 text-center`}>
                     <div className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
                       <div className="text-[11px] text-slate-500">{t('import.stat.total')}</div>
                       <div className="text-base font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
@@ -765,6 +885,14 @@ export function OdooImportDialog({
                         {commitResult.updated}
                       </div>
                     </div>
+                    {(isBom || commitResult.skipped > 0) && (
+                      <div className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                        <div className="text-[11px] text-slate-500">{t('import.stat.skip')}</div>
+                        <div className="text-base font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                          {commitResult.skipped}
+                        </div>
+                      </div>
+                    )}
                     <div className="p-2 rounded bg-white dark:bg-slate-900 border border-red-200 dark:border-red-700/50">
                       <div className="text-[11px] text-red-700 dark:text-red-300">{t('import.stat.failed')}</div>
                       <div className="text-base font-semibold text-red-700 dark:text-red-300 tabular-nums">
@@ -881,8 +1009,18 @@ export function OdooImportDialog({
                       <thead className="bg-slate-50 dark:bg-slate-800 text-[11px] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
                         <tr>
                           <th className="px-3 py-2 w-14">{t('import.col.row')}</th>
-                          <th className="px-3 py-2">{t('import.col.externalId')}</th>
-                          <th className="px-3 py-2">{t('import.col.label')}</th>
+                          {isBom ? (
+                            <>
+                              <th className="px-3 py-2">{t('import.bom.col.code')}</th>
+                              <th className="px-3 py-2">{t('import.bom.col.finishedGood')}</th>
+                              <th className="px-3 py-2 w-24 text-right">{t('import.bom.col.components')}</th>
+                            </>
+                          ) : (
+                            <>
+                              <th className="px-3 py-2">{t('import.col.externalId')}</th>
+                              <th className="px-3 py-2">{t('import.col.label')}</th>
+                            </>
+                          )}
                           <th className="px-3 py-2 w-24">{t('import.col.action')}</th>
                           <th className="px-3 py-2">{t('import.col.detail')}</th>
                         </tr>
@@ -891,10 +1029,26 @@ export function OdooImportDialog({
                         {pagedPreviewRows.map((row) => (
                           <tr key={`${row.rowNumber}-${row.externalId}`} className="align-top">
                             <td className="px-3 py-2 tabular-nums text-slate-500">{row.rowNumber}</td>
-                            <td className="px-3 py-2 font-mono text-[11px]">{row.externalId || '-'}</td>
-                            <td className="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">
-                              {row.label}
-                            </td>
+                            {isBom ? (
+                              <>
+                                <td className="px-3 py-2 font-mono text-[11px] text-slate-800 dark:text-slate-200">
+                                  {row.bomCode || '-'}
+                                </td>
+                                <td className="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">
+                                  {row.productLabel || row.label}
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums text-slate-700 dark:text-slate-300">
+                                  {row.componentCount ?? 0}
+                                </td>
+                              </>
+                            ) : (
+                              <>
+                                <td className="px-3 py-2 font-mono text-[11px]">{row.externalId || '-'}</td>
+                                <td className="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">
+                                  {row.label}
+                                </td>
+                              </>
+                            )}
                             <td className="px-3 py-2">
                               <span
                                 className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${

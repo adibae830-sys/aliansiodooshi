@@ -9,7 +9,7 @@ export const IMPORT_BATCH_SIZE = 500;
 export const IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const IMPORT_MAX_TOTAL_ROWS = 50_000;
 
-export type ImportEntityType = 'partners' | 'products';
+export type ImportEntityType = 'partners' | 'products' | 'boms';
 export type ImportNumberFormat = 'id-ID' | 'en-US';
 
 export interface ImportRowIssue {
@@ -109,6 +109,35 @@ export const PRODUCT_TEMPLATE_HEADERS = [
   'tags',
   'internal_notes',
 ] as const;
+
+export const BOM_TEMPLATE_HEADERS = [
+  'id',
+  'product_tmpl_id',
+  'product_qty',
+  'product_uom_id',
+  'type',
+  'bom_line_ids/product_id',
+  'bom_line_ids/product_qty',
+  'bom_line_ids/product_uom_id',
+] as const;
+
+export const BOM_DOSAGE_FORM_OPTIONS = [
+  'Kapsul',
+  'Sirup',
+  'Teh Celup',
+  'Serbuk Instan',
+  'Minyak Balur',
+] as const;
+export type BomDosageFormOption = (typeof BOM_DOSAGE_FORM_OPTIONS)[number];
+
+export const BOM_BPOM_STATUS_OPTIONS = [
+  'Draft R&D',
+  'Uji Stabilitas',
+  'Terdaftar',
+] as const;
+export type BomBpomStatusOption = (typeof BOM_BPOM_STATUS_OPTIONS)[number];
+export const BOM_DEFAULT_BPOM_STATUS: BomBpomStatusOption = 'Draft R&D';
+export const BOM_DEFAULT_DOSAGE_FORM: BomDosageFormOption = 'Kapsul';
 
 // ----------------------------------------------------------------------------
 // Formula injection guard (Decision #6)
@@ -503,14 +532,24 @@ export function parseCsvText(rawText: string): {
 
   if (matrix.length === 0) return { headers: [], rows: [] };
 
-  const headers = matrix[0].map((h) => h.trim());
+  const rawHeaders = matrix[0].map((h) => h.trim());
+  const seenNormalizedHeaders = new Set<string>();
+  const keepCol: boolean[] = rawHeaders.map((h) => {
+    if (!h) return false;
+    // Duplicate headers (e.g. Odoo "id","id"): keep FIRST occurrence, ignore subsequent duplicates.
+    const norm = normalizeHeaderKey(h);
+    if (!norm || seenNormalizedHeaders.has(norm)) return false;
+    seenNormalizedHeaders.add(norm);
+    return true;
+  });
+  const headers = rawHeaders.filter((_, idx) => keepCol[idx]);
+
   const rows: Array<Record<string, string>> = [];
   for (let r = 1; r < matrix.length; r++) {
     const rec: Record<string, string> = {};
-    for (let c = 0; c < headers.length; c++) {
-      const key = headers[c];
-      if (!key) continue;
-      rec[key] = matrix[r][c] ?? '';
+    for (let c = 0; c < rawHeaders.length; c++) {
+      if (!keepCol[c]) continue;
+      rec[rawHeaders[c]] = matrix[r][c] ?? '';
     }
     rows.push(rec);
   }
@@ -565,18 +604,43 @@ const PRODUCT_HEADER_ALIASES = {
   bpom_reg_number: ['bpom_reg_number'],
 } as const;
 
+const BOM_HEADER_ALIASES = {
+  external_id: ['id', 'external_id', 'externalid'],
+  product_ref: ['product_tmpl_id', 'product', 'product_id'],
+  qty: ['product_qty', 'quantity', 'qty', 'batch_size'],
+  uom: ['product_uom_id', 'unit_of_measure', 'uom', 'uom_id'],
+  type: ['type', 'bom_type'],
+  line_product_ref: [
+    'bom_line_ids/product_id',
+    'components/component',
+    'components/product',
+    'component_id',
+    'component',
+  ],
+  line_qty: ['bom_line_ids/product_qty', 'components/quantity', 'component_qty'],
+  line_uom: ['bom_line_ids/product_uom_id', 'components/unit_of_measure', 'component_uom'],
+} as const;
+
 const KNOWN_PARTNER_HEADER_KEYS = new Set<string>(
   Object.values(PARTNER_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
 );
 const KNOWN_PRODUCT_HEADER_KEYS = new Set<string>(
   Object.values(PRODUCT_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
 );
+const KNOWN_BOM_HEADER_KEYS = new Set<string>(
+  Object.values(BOM_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
+);
 
 export function findIgnoredImportHeaders(
   entity: ImportEntityType,
   rawHeaders: string[]
 ): string[] {
-  const known = entity === 'partners' ? KNOWN_PARTNER_HEADER_KEYS : KNOWN_PRODUCT_HEADER_KEYS;
+  const known =
+    entity === 'partners'
+      ? KNOWN_PARTNER_HEADER_KEYS
+      : entity === 'products'
+        ? KNOWN_PRODUCT_HEADER_KEYS
+        : KNOWN_BOM_HEADER_KEYS;
   const seen = new Set<string>();
   const ignored: string[] = [];
   for (const h of rawHeaders) {
@@ -1273,6 +1337,432 @@ export function evaluateProductSkuConflict(params: {
   };
 }
 
+// ----------------------------------------------------------------------------
+// BoM Import Helpers (Step 3) — hierarchical row grouping, bracket SKU extract,
+// pure validation, code allocation, and chunking per BoM.
+// ----------------------------------------------------------------------------
+export interface RawBomLineInput {
+  rowNumber: number;
+  componentRef: string;
+  qty: string;
+  uom: string;
+}
+
+export interface RawGroupedBomInput {
+  rowNumber: number;
+  externalId: string;
+  productRef: string;
+  qty: string;
+  uom: string;
+  type: string;
+  lines: RawBomLineInput[];
+  orphanContinuation?: boolean;
+}
+
+export interface NormalizedBomLineImport {
+  rowNumber: number;
+  componentRef: string;
+  componentSku: string;
+  qty: number;
+  uom: string;
+}
+
+export interface NormalizedBomImportRow {
+  rowNumber: number;
+  externalId: string;
+  productRef: string;
+  productSku: string;
+  qty: number;
+  uom: string;
+  bomType: 'manufacture' | 'kit';
+  dosageForm: BomDosageFormOption;
+  bpomStatus: BomBpomStatusOption;
+  lines: NormalizedBomLineImport[];
+  isShared: boolean;
+}
+
+const BRACKET_SKU_RE = /^\[([^\]]+)\]/;
+
+export function extractSkuFromBracketRef(
+  raw: unknown
+): { ok: true; sku: string; label: string } | { ok: false; reason: string } {
+  const s = cleanCellString(raw);
+  if (!s) {
+    return { ok: false, reason: 'referensi produk tanpa kode SKU' };
+  }
+  const match = BRACKET_SKU_RE.exec(s);
+  const sku = match?.[1]?.trim() || '';
+  if (!sku) {
+    return {
+      ok: false,
+      reason: `referensi produk tanpa kode SKU: "${s}" (gunakan format "[SKU] Nama").`,
+    };
+  }
+  return { ok: true, sku, label: s };
+}
+
+export function groupRawBomRows(
+  rawRows: Array<Record<string, unknown>>
+): RawGroupedBomInput[] {
+  const grouped: RawGroupedBomInput[] = [];
+  let current: RawGroupedBomInput | null = null;
+
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i] || {};
+    const rowNumber = i + 2;
+
+    const externalId = cleanCellString(getField(row, BOM_HEADER_ALIASES.external_id));
+    const productRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.product_ref));
+    const qty = cleanCellString(getField(row, BOM_HEADER_ALIASES.qty));
+    const uom = cleanCellString(getField(row, BOM_HEADER_ALIASES.uom));
+    const type = cleanCellString(getField(row, BOM_HEADER_ALIASES.type));
+
+    const componentRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_product_ref));
+    const lineQty = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_qty));
+    const lineUom = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_uom));
+
+    const hasBomHeader = Boolean(externalId || productRef || qty || uom || type);
+    const hasLine = Boolean(componentRef || lineQty || lineUom);
+
+    if (!hasBomHeader && !hasLine) {
+      continue;
+    }
+
+    if (hasBomHeader) {
+      current = {
+        rowNumber,
+        externalId,
+        productRef,
+        qty,
+        uom,
+        type,
+        lines: [],
+      };
+      if (hasLine) {
+        current.lines.push({ rowNumber, componentRef, qty: lineQty, uom: lineUom });
+      }
+      grouped.push(current);
+      continue;
+    }
+
+    // Continuation row (empty BoM columns, component populated)
+    if (current) {
+      current.lines.push({ rowNumber, componentRef, qty: lineQty, uom: lineUom });
+    } else {
+      grouped.push({
+        rowNumber,
+        externalId: '',
+        productRef: '',
+        qty: '',
+        uom: '',
+        type: '',
+        lines: [{ rowNumber, componentRef, qty: lineQty, uom: lineUom }],
+        orphanContinuation: true,
+      });
+    }
+  }
+
+  return grouped;
+}
+
+function hasMoreDecimalsThan(num: number, maxDecimals: number): boolean {
+  const factor = Math.pow(10, maxDecimals);
+  return Math.abs(num * factor - Math.round(num * factor)) > 1e-6;
+}
+
+export function validateBomImportObject(
+  raw: RawGroupedBomInput,
+  options?: {
+    numberFormat?: ImportNumberFormat;
+    dosageForm?: string;
+    bpomStatus?: string;
+    shareToAllCompanies?: boolean;
+  }
+): RowValidationResult<NormalizedBomImportRow> {
+  const issues: ImportRowIssue[] = [];
+  const numberFormat = options?.numberFormat || 'en-US';
+  const rowNumber = Number.isFinite(raw?.rowNumber) && raw.rowNumber > 0 ? Math.floor(raw.rowNumber) : 2;
+  const externalId = cleanCellString(raw?.externalId);
+
+  const pushIssue = (field: string, code: string, message: string, issueRow = rowNumber) => {
+    issues.push({ row: issueRow, externalId, field, code, message });
+  };
+
+  if (raw?.orphanContinuation) {
+    pushIssue(
+      'product_tmpl_id',
+      'ORPHAN_COMPONENT_ROW',
+      'Baris komponen ditemukan sebelum ada baris header BoM di atasnya.'
+    );
+    return { ok: false, issues };
+  }
+
+  if (!externalId) {
+    pushIssue('id', 'EXTERNAL_ID_REQUIRED', 'External ID (id) BoM wajib diisi.');
+  } else if (externalId.length > 120) {
+    pushIssue('id', 'TOO_LONG', 'External ID maksimal 120 karakter.');
+  } else {
+    const fc = checkTextFormulaInjection(externalId);
+    if (!fc.ok) pushIssue('id', 'FORMULA_INJECTION', fc.reason);
+  }
+
+  const productRef = cleanCellString(raw?.productRef);
+  let productSku = '';
+  const prodExtract = extractSkuFromBracketRef(productRef);
+  if (!prodExtract.ok) {
+    pushIssue('product_tmpl_id', 'MISSING_PRODUCT_SKU', prodExtract.reason);
+  } else {
+    const fcRef = checkTextFormulaInjection(productRef);
+    const fcSku = checkTextFormulaInjection(prodExtract.sku);
+    if (!fcRef.ok) pushIssue('product_tmpl_id', 'FORMULA_INJECTION', fcRef.reason);
+    else if (!fcSku.ok) pushIssue('product_tmpl_id', 'FORMULA_INJECTION', fcSku.reason);
+    else productSku = prodExtract.sku;
+  }
+
+  const rawQtyStr = cleanCellString(raw?.qty);
+  let qty = 0;
+  if (!rawQtyStr) {
+    pushIssue('product_qty', 'REQUIRED', 'Kuantitas BoM (product_qty) wajib diisi dan > 0.');
+  } else {
+    const qtyRes = parseImportNumber(rawQtyStr, numberFormat);
+    if (!qtyRes.ok) {
+      pushIssue('product_qty', 'INVALID_NUMBER', qtyRes.reason);
+    } else {
+      const cleaned = cleanFloatNoise(qtyRes.value);
+      if (cleaned <= 0) {
+        pushIssue('product_qty', 'NON_POSITIVE', 'Kuantitas BoM (product_qty) harus lebih dari 0.');
+      } else if (hasMoreDecimalsThan(cleaned, 2)) {
+        pushIssue(
+          'product_qty',
+          'TOO_MANY_DECIMALS',
+          'Kuantitas BoM (product_qty) maksimal 2 angka desimal (NUMERIC(12,2)).'
+        );
+      } else {
+        qty = Math.round(cleaned * 100) / 100;
+      }
+    }
+  }
+
+  const rawUomStr = cleanCellString(raw?.uom);
+  const uom = normalizeImportUom(rawUomStr);
+  if (!rawUomStr) {
+    pushIssue('product_uom_id', 'INVALID_UOM', 'Satuan BoM (product_uom_id) wajib diisi.');
+  } else {
+    const fc = checkTextFormulaInjection(rawUomStr);
+    if (!fc.ok) pushIssue('product_uom_id', 'FORMULA_INJECTION', fc.reason);
+    else if (!uom) {
+      pushIssue(
+        'product_uom_id',
+        'INVALID_UOM',
+        `Satuan BoM "${rawUomStr}" tidak dikenali dalam kamus UoM.`
+      );
+    }
+  }
+
+  const rawTypeStr = cleanCellString(raw?.type).replace(/\s+/g, ' ');
+  const typeNorm = rawTypeStr.toLowerCase();
+  let bomType: 'manufacture' | 'kit' | null = null;
+  if (!typeNorm || typeNorm === 'manufacture this product' || typeNorm === 'manufacture' || typeNorm === 'normal' || typeNorm === 'produksi') {
+    bomType = 'manufacture';
+  } else if (typeNorm === 'kit' || typeNorm === 'phantom') {
+    bomType = 'kit';
+  } else if (typeNorm === 'subcontracting' || typeNorm === 'subcontract' || typeNorm === 'subkontrak') {
+    pushIssue('type', 'SUBCONTRACT_NOT_SUPPORTED', 'subkontrak belum didukung impor.');
+  } else {
+    pushIssue(
+      'type',
+      'INVALID_ENUM',
+      `Tipe BoM "${rawTypeStr}" tidak valid (gunakan "Manufacture this product" atau "Kit").`
+    );
+  }
+
+  const requestedDosage = cleanCellString(options?.dosageForm) || BOM_DEFAULT_DOSAGE_FORM;
+  const dosageForm = (BOM_DOSAGE_FORM_OPTIONS as readonly string[]).includes(requestedDosage)
+    ? (requestedDosage as BomDosageFormOption)
+    : null;
+  if (!dosageForm) {
+    pushIssue(
+      'dosage_form',
+      'INVALID_ENUM',
+      `Bentuk sediaan "${requestedDosage}" tidak valid.`
+    );
+  }
+
+  const requestedBpom = cleanCellString(options?.bpomStatus) || BOM_DEFAULT_BPOM_STATUS;
+  const bpomStatus = (BOM_BPOM_STATUS_OPTIONS as readonly string[]).includes(requestedBpom)
+    ? (requestedBpom as BomBpomStatusOption)
+    : null;
+  if (!bpomStatus) {
+    pushIssue(
+      'bpom_status',
+      'INVALID_ENUM',
+      `Status BPOM "${requestedBpom}" tidak valid.`
+    );
+  }
+
+  const rawLines = Array.isArray(raw?.lines) ? raw.lines : [];
+  const normalizedLines: NormalizedBomLineImport[] = [];
+  const seenCompSkus = new Set<string>();
+
+  if (rawLines.length === 0) {
+    pushIssue(
+      'bom_line_ids/product_id',
+      'NO_COMPONENTS',
+      'BoM wajib memiliki minimal 1 baris komponen.'
+    );
+  } else {
+    for (const line of rawLines) {
+      const lineRow = Number.isFinite(line?.rowNumber) && line.rowNumber > 0 ? Math.floor(line.rowNumber) : rowNumber;
+      const compRef = cleanCellString(line?.componentRef);
+      let compSku = '';
+      const compExtract = extractSkuFromBracketRef(compRef);
+      if (!compExtract.ok) {
+        pushIssue('bom_line_ids/product_id', 'MISSING_COMPONENT_SKU', compExtract.reason, lineRow);
+      } else {
+        const fcCompRef = checkTextFormulaInjection(compRef);
+        const fcCompSku = checkTextFormulaInjection(compExtract.sku);
+        if (!fcCompRef.ok) pushIssue('bom_line_ids/product_id', 'FORMULA_INJECTION', fcCompRef.reason, lineRow);
+        else if (!fcCompSku.ok) pushIssue('bom_line_ids/product_id', 'FORMULA_INJECTION', fcCompSku.reason, lineRow);
+        else {
+          compSku = compExtract.sku;
+          const lowerComp = compSku.toLowerCase();
+          if (productSku && lowerComp === productSku.toLowerCase()) {
+            pushIssue(
+              'bom_line_ids/product_id',
+              'SELF_COMPONENT',
+              `Komponen "${compSku}" tidak boleh sama dengan produk jadi BoM.`,
+              lineRow
+            );
+          } else if (seenCompSkus.has(lowerComp)) {
+            pushIssue(
+              'bom_line_ids/product_id',
+              'DUPLICATE_COMPONENT',
+              `Komponen SKU "${compSku}" duplikat di dalam satu BoM.`,
+              lineRow
+            );
+          } else {
+            seenCompSkus.add(lowerComp);
+          }
+        }
+      }
+
+      const rawLineQty = cleanCellString(line?.qty);
+      let lineQtyNum = 0;
+      if (!rawLineQty) {
+        pushIssue(
+          'bom_line_ids/product_qty',
+          'REQUIRED',
+          'Kuantitas komponen (bom_line_ids/product_qty) wajib diisi dan > 0.',
+          lineRow
+        );
+      } else {
+        const lqRes = parseImportNumber(rawLineQty, numberFormat);
+        if (!lqRes.ok) {
+          pushIssue('bom_line_ids/product_qty', 'INVALID_NUMBER', lqRes.reason, lineRow);
+        } else {
+          const cleaned = cleanFloatNoise(lqRes.value);
+          if (cleaned <= 0) {
+            pushIssue(
+              'bom_line_ids/product_qty',
+              'NON_POSITIVE',
+              'Kuantitas komponen harus lebih dari 0.',
+              lineRow
+            );
+          } else if (hasMoreDecimalsThan(cleaned, 3)) {
+            pushIssue(
+              'bom_line_ids/product_qty',
+              'TOO_MANY_DECIMALS',
+              'Kuantitas komponen maksimal 3 angka desimal (NUMERIC(12,3)).',
+              lineRow
+            );
+          } else {
+            lineQtyNum = Math.round(cleaned * 1000) / 1000;
+          }
+        }
+      }
+
+      const rawLineUom = cleanCellString(line?.uom);
+      const lineUom = normalizeImportUom(rawLineUom);
+      if (!rawLineUom) {
+        pushIssue(
+          'bom_line_ids/product_uom_id',
+          'INVALID_UOM',
+          'Satuan komponen (bom_line_ids/product_uom_id) wajib diisi.',
+          lineRow
+        );
+      } else {
+        const fc = checkTextFormulaInjection(rawLineUom);
+        if (!fc.ok) pushIssue('bom_line_ids/product_uom_id', 'FORMULA_INJECTION', fc.reason, lineRow);
+        else if (!lineUom) {
+          pushIssue(
+            'bom_line_ids/product_uom_id',
+            'INVALID_UOM',
+            `Satuan komponen "${rawLineUom}" tidak dikenali dalam kamus UoM.`,
+            lineRow
+          );
+        }
+      }
+
+      if (compSku && lineQtyNum > 0 && lineUom) {
+        normalizedLines.push({
+          rowNumber: lineRow,
+          componentRef: compRef,
+          componentSku: compSku,
+          qty: lineQtyNum,
+          uom: lineUom,
+        });
+      }
+    }
+  }
+
+  if (issues.length > 0 || !productSku || !uom || !bomType || !dosageForm || !bpomStatus) {
+    return { ok: false, issues };
+  }
+
+  return {
+    ok: true,
+    issues: [],
+    data: {
+      rowNumber,
+      externalId,
+      productRef,
+      productSku,
+      qty,
+      uom,
+      bomType,
+      dosageForm,
+      bpomStatus,
+      lines: normalizedLines,
+      isShared: Boolean(options?.shareToAllCompanies),
+    },
+  };
+}
+
+export function normalizedUomMatchesProduct(importUom: string, erpUom: string): boolean {
+  const imp = normalizeImportUom(importUom) || importUom.trim().toLowerCase();
+  const erp = normalizeImportUom(erpUom) || erpUom.trim().toLowerCase();
+  return imp === erp;
+}
+
+export function allocateBomCode(sku: string, usedCodesLower: Set<string>): string {
+  const base = `BOM-${sku.trim().toUpperCase()}`;
+  if (!usedCodesLower.has(base.toLowerCase())) return base;
+  let seq = 2;
+  while (usedCodesLower.has(`${base}-${seq}`.toLowerCase())) {
+    seq++;
+  }
+  return `${base}-${seq}`;
+}
+
+export function chunkImportItems<T>(items: T[], chunkSize: number = IMPORT_BATCH_SIZE): T[][] {
+  const size = Math.max(1, Math.floor(chunkSize));
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
+
 export function buildCsvTemplateString(entity: ImportEntityType): string {
   if (entity === 'partners') {
     const header = PARTNER_TEMPLATE_HEADERS.join(',');
@@ -1289,6 +1779,40 @@ export function buildCsvTemplateString(entity: ImportEntityType): string {
       '"Contoh baris - hapus sebelum impor"',
     ].join(',');
     return `\uFEFF${header}\n${example}\n`;
+  }
+  if (entity === 'boms') {
+    const header = BOM_TEMPLATE_HEADERS.join(',');
+    const row1 = [
+      '__export__.mrp_bom_9001_contoh01',
+      '"[CONTOH-FG-001] Kapsul Herbal Fiktif 500mg"',
+      '10.0',
+      'Pcs',
+      'Manufacture this product',
+      '"[CONTOH-BB-001] Ekstrak Kunyit Fiktif"',
+      '500.0',
+      'g',
+    ].join(',');
+    const row2 = [
+      '',
+      '',
+      '',
+      '',
+      '',
+      '"[CONTOH-BK-001] Botol HDPE 100ml Fiktif"',
+      '10.0',
+      'Pcs',
+    ].join(',');
+    const row3 = [
+      '',
+      '',
+      '',
+      '',
+      '',
+      '"[CONTOH-BK-002] Stiker Label Fiktif"',
+      '10.0',
+      'Pcs',
+    ].join(',');
+    return `\uFEFF${header}\n${row1}\n${row2}\n${row3}\n`;
   }
   const header = PRODUCT_TEMPLATE_HEADERS.join(',');
   const example = [

@@ -12,18 +12,24 @@ import {
   IMPORT_BATCH_SIZE,
   IMPORT_MAX_FILE_BYTES,
   UOM_MAP,
+  allocateBomCode,
   buildCsvTemplateString,
   checkTextFormulaInjection,
+  chunkImportItems,
   cleanFloatNoise,
   evaluateProductSkuConflict,
+  extractSkuFromBracketRef,
   findBlockingNewerBatch,
   findIgnoredImportHeaders,
   getProductSkuLookupScope,
+  groupRawBomRows,
   isSharedProductRecord,
   normalizeImportProductCategory,
   normalizeImportUom,
+  normalizedUomMatchesProduct,
   parseCsvText,
   parseImportNumber,
+  validateBomImportObject,
   validateForeignCurrencyRejected,
   validateImportLotNumber,
   validateOpeningLotExpiryDate,
@@ -900,12 +906,233 @@ async function main() {
   assert.ok(productsBrowser.includes("t('inventory.toolbar.import')"));
 
   console.log('PASS: Static checks (migration 032, no partners/products RLS, bootstrap, import_data perm, COA 500-row limit, SKU collision & shared/all-company guards, rollback guards, exceljs server-only, Product Master button wired)');
+
+  // 13. Step 3 BoM Import — Duplicate "id","id" headers (CSV + XLSX) keep FIRST column
+  const dupIdCsv = [
+    '"id","id","product_tmpl_id","product_qty","product_uom_id","type","bom_line_ids/product_id","bom_line_ids/product_qty","bom_line_ids/product_uom_id"',
+    '"__export__.mrp_bom_1001_first","__export__.mrp_bom_1001_SECOND","[FG-T01] Kapsul Uji 1","10.0","Pcs","Manufacture this product","[BB-T01] Bahan A","500.0","g"',
+    '"","","","","","","[BK-T01] Botol A","10.0","Pcs"',
+  ].join('\n');
+  const parsedDupCsv = parseCsvText(dupIdCsv);
+  assert.equal(parsedDupCsv.headers.filter((h) => h.toLowerCase() === 'id').length, 1);
+  assert.equal(parsedDupCsv.rows[0].id, '__export__.mrp_bom_1001_first');
+
+  const wbDup = new ExcelJS.Workbook();
+  const wsDup = wbDup.addWorksheet('BoM');
+  wsDup.addRow(['id', 'id', 'product_tmpl_id', 'product_qty', 'product_uom_id', 'type', 'bom_line_ids/product_id', 'bom_line_ids/product_qty', 'bom_line_ids/product_uom_id']);
+  wsDup.addRow(['ext_xlsx_FIRST', 'ext_xlsx_SECOND', '[FG-T01] Kapsul Uji 1', 10, 'Pcs', 'Manufacture this product', '[BB-T01] Bahan A', 250, 'g']);
+  const parsedDupXlsx = await parseXlsxBufferServer(Buffer.from(await wbDup.xlsx.writeBuffer()));
+  assert.equal(parsedDupXlsx.headers.filter((h) => h.toLowerCase() === 'id').length, 1);
+  assert.equal(parsedDupXlsx.rows[0].id, 'ext_xlsx_FIRST');
+  console.log('PASS: Step 3 duplicate "id","id" header keeps FIRST column in CSV & XLSX');
+
+  // 14. Step 3 BoM hierarchical grouping (4 fictional BoMs incl. single-row BoM with NO extra rows)
+  const fourBomCsv = [
+    '"id","id","product_tmpl_id","product_qty","product_uom_id","type","bom_line_ids/product_id","bom_line_ids/product_qty","bom_line_ids/product_uom_id"',
+    // BoM 1: 3 components (1 header + 2 continuation)
+    '"__export__.mrp_bom_f1","__export__.mrp_bom_f1","[FG-F01] Herbal Satu 1Kg","10.0","Pcs","Manufacture this product","[BB-F01] Ekstrak Satu","10050.0","g"',
+    '"","","","","","","[BK-F01] Jerigen 1L","10.0","Pcs"',
+    '"","","","","","","[BK-F02] Stiker Label Satu","10.0","Pcs"',
+    // BoM 2: single row (NO extra component rows)
+    '"__export__.mrp_bom_f2","__export__.mrp_bom_f2","[FG-F02] Paket Kit Dua","1.0","Box","Kit","[FG-F01] Herbal Satu 1Kg","2.0","Pcs"',
+    // BoM 3: 2 components (same FG as BoM 1 -> tests 2nd BoM code "-2" & draft rule)
+    '"__export__.mrp_bom_f3","__export__.mrp_bom_f3","[FG-F01] Herbal Satu 1Kg","20.0","Pcs","Manufacture this product","[BB-F01] Ekstrak Satu","20100.0","g"',
+    '"","","","","","","[BK-F01] Jerigen 1L","20.0","Pcs"',
+    // BoM 4: 4 components
+    '"__export__.mrp_bom_f4","__export__.mrp_bom_f4","[FG-F04] Teh Herbal Empat","50.0","Pcs","Manufacture this product","[BB-F02] Daun Teh","2500.0","g"',
+    '"","","","","","","[BK-F03] Kantong Celup","50.0","Pcs"',
+    '"","","","","","","[BK-F04] Kotak Dus","50.0","Pcs"',
+    '"","","","","","","[BK-F05] Plastik Wrap","50.0","Pcs"',
+  ].join('\n');
+  const parsedFour = parseCsvText(fourBomCsv);
+  const groupedFour = groupRawBomRows(parsedFour.rows);
+  assert.equal(groupedFour.length, 4);
+  assert.equal(groupedFour[0].lines.length, 3);
+  assert.equal(groupedFour[1].lines.length, 1);
+  assert.equal(groupedFour[2].lines.length, 2);
+  assert.equal(groupedFour[3].lines.length, 4);
+  assert.equal(groupedFour[1].externalId, '__export__.mrp_bom_f2');
+  assert.equal(groupedFour[3].rowNumber, 8);
+
+  // Verify UI label headers work identically
+  const uiLabelCsv = [
+    '"External ID","Product","Quantity","Unit of Measure","BoM Type","Components/Component","Components/Quantity","Components/Unit of Measure"',
+    '"ext_ui_1","[FG-U01] Produk Label UI","5","Pcs","Manufacture this product","[BB-U01] Bahan UI","100.5","g"',
+    '"","","","","","[BK-U01] Tutup Botol","5","Pcs"',
+  ].join('\n');
+  const groupedUi = groupRawBomRows(parseCsvText(uiLabelCsv).rows);
+  assert.equal(groupedUi.length, 1);
+  assert.equal(groupedUi[0].lines.length, 2);
+  const uiValid = validateBomImportObject(groupedUi[0], { dosageForm: 'Sirup', bpomStatus: 'Draft R&D' });
+  assert.equal(uiValid.ok, true);
+  assert.equal(uiValid.data?.productSku, 'FG-U01');
+  assert.equal(uiValid.data?.uom, 'pcs');
+  assert.equal(uiValid.data?.lines[0].uom, 'gram');
+  assert.equal(uiValid.data?.dosageForm, 'Sirup');
+  assert.equal(uiValid.data?.bpomStatus, 'Draft R&D');
+  console.log('PASS: Step 3 hierarchical BoM grouping (4 BoMs incl. single-row) & UI header aliases');
+
+  // 15. Step 3 chunking per BoM (never splits a BoM across chunks)
+  const bomChunks = chunkImportItems(groupedFour, 2);
+  assert.equal(bomChunks.length, 2);
+  assert.equal(bomChunks[0].length, 2);
+  assert.equal(bomChunks[1].length, 2);
+  assert.equal(bomChunks[0][0].lines.length, 3);
+  assert.equal(bomChunks[1][1].lines.length, 4);
+  const oddChunks = chunkImportItems(groupedFour, 3);
+  assert.equal(oddChunks.length, 2);
+  assert.equal(oddChunks[0].length, 3);
+  assert.equal(oddChunks[1].length, 1);
+  assert.equal(oddChunks[1][0].lines.length, 4);
+  console.log('PASS: Step 3 chunking per BoM keeps every BoM with all component rows intact');
+
+  // 16. Step 3 SKU bracket extraction & validation errors
+  assert.deepEqual(extractSkuFromBracketRef('[FG580] Madu An Nahl Hutan 1Kg'), {
+    ok: true,
+    sku: 'FG580',
+    label: '[FG580] Madu An Nahl Hutan 1Kg',
+  });
+  const missingBracket = extractSkuFromBracketRef('Madu Tanpa Kurung Siku');
+  assert.equal(missingBracket.ok, false);
+  assert.ok(!missingBracket.ok && missingBracket.reason.includes('referensi produk tanpa kode SKU'));
+
+  // Subcontracting rejected
+  const subRes = validateBomImportObject({
+    rowNumber: 2,
+    externalId: 'ext_sub_1',
+    productRef: '[FG-01] Produk Subkon',
+    qty: '10',
+    uom: 'Pcs',
+    type: 'Subcontracting',
+    lines: [{ rowNumber: 2, componentRef: '[BB-01] Bahan', qty: '5', uom: 'kg' }],
+  });
+  assert.equal(subRes.ok, false);
+  assert.ok(subRes.issues.some((i) => i.code === 'SUBCONTRACT_NOT_SUPPORTED' && i.message.includes('subkontrak belum didukung impor')));
+
+  // Duplicate component in same BoM rejected
+  const dupCompRes = validateBomImportObject({
+    rowNumber: 2,
+    externalId: 'ext_dup_comp',
+    productRef: '[FG-01] Produk',
+    qty: '10',
+    uom: 'Pcs',
+    type: 'Manufacture this product',
+    lines: [
+      { rowNumber: 2, componentRef: '[BB-01] Bahan A', qty: '5', uom: 'g' },
+      { rowNumber: 3, componentRef: '[bb-01] Bahan A Duplicate', qty: '3', uom: 'g' },
+    ],
+  });
+  assert.equal(dupCompRes.ok, false);
+  assert.ok(dupCompRes.issues.some((i) => i.code === 'DUPLICATE_COMPONENT'));
+
+  // Self-component rejected
+  const selfCompRes = validateBomImportObject({
+    rowNumber: 2,
+    externalId: 'ext_self',
+    productRef: '[FG-01] Produk',
+    qty: '10',
+    uom: 'Pcs',
+    type: 'Manufacture this product',
+    lines: [{ rowNumber: 2, componentRef: '[FG-01] Produk Sendiri', qty: '1', uom: 'Pcs' }],
+  });
+  assert.equal(selfCompRes.ok, false);
+  assert.ok(selfCompRes.issues.some((i) => i.code === 'SELF_COMPONENT'));
+
+  // Zero-component BoM rejected
+  const noCompRes = validateBomImportObject({
+    rowNumber: 2,
+    externalId: 'ext_empty',
+    productRef: '[FG-01] Produk',
+    qty: '10',
+    uom: 'Pcs',
+    type: 'Kit',
+    lines: [],
+  });
+  assert.equal(noCompRes.ok, false);
+  assert.ok(noCompRes.issues.some((i) => i.code === 'NO_COMPONENTS'));
+
+  // Missing brackets on BoM product rejected
+  const noSkuRes = validateBomImportObject({
+    rowNumber: 2,
+    externalId: 'ext_nosku',
+    productRef: 'Produk Tanpa SKU',
+    qty: '10',
+    uom: 'Pcs',
+    type: 'Manufacture this product',
+    lines: [{ rowNumber: 2, componentRef: '[BB-01] Bahan', qty: '1', uom: 'g' }],
+  });
+  assert.equal(noSkuRes.ok, false);
+  assert.ok(noSkuRes.issues.some((i) => i.code === 'MISSING_PRODUCT_SKU' && i.message.includes('referensi produk tanpa kode SKU')));
+
+  // Code allocation for 1st, 2nd, 3rd BoM of same product
+  const usedCodes = new Set<string>();
+  const c1 = allocateBomCode('fg580', usedCodes);
+  assert.equal(c1, 'BOM-FG580');
+  usedCodes.add(c1.toLowerCase());
+  const c2 = allocateBomCode('FG580', usedCodes);
+  assert.equal(c2, 'BOM-FG580-2');
+  usedCodes.add(c2.toLowerCase());
+  const c3 = allocateBomCode('FG580', usedCodes);
+  assert.equal(c3, 'BOM-FG580-3');
+
+  // UoM mismatch guard (no automatic unit conversion)
+  assert.equal(normalizedUomMatchesProduct('g', 'gram'), true);
+  assert.equal(normalizedUomMatchesProduct('Pcs', 'Unit(s)'), true);
+  assert.equal(normalizedUomMatchesProduct('kg', 'gram'), false);
+  assert.equal(normalizedUomMatchesProduct('liter', 'ml'), false);
+
+  // BoM CSV template round-trip (1 fictional BoM + 3 components)
+  const bomTpl = buildCsvTemplateString('boms');
+  const parsedBomTpl = parseCsvText(bomTpl);
+  const groupedBomTpl = groupRawBomRows(parsedBomTpl.rows);
+  assert.equal(groupedBomTpl.length, 1);
+  assert.equal(groupedBomTpl[0].lines.length, 3);
+  const validBomTpl = validateBomImportObject(groupedBomTpl[0]);
+  assert.equal(validBomTpl.ok, true, `BoM template must be valid: ${JSON.stringify(validBomTpl.issues)}`);
+  console.log('PASS: Step 3 BoM SKU extraction, validation guards, code allocation (-2/-3), and CSV template round-trip');
+
+  // 17. Step 3 Static checks (migration 034, bootstrap, vercel.json, service, routes, dialog, manufacturing view)
+  const mig034 = fs.readFileSync(path.resolve('src/db/migrations/034_boms_external_id.sql'), 'utf8');
+  assert.ok(mig034.includes('ADD COLUMN IF NOT EXISTS external_source TEXT'));
+  assert.ok(mig034.includes('ADD COLUMN IF NOT EXISTS external_id TEXT'));
+  assert.ok(mig034.includes('CREATE UNIQUE INDEX IF NOT EXISTS idx_boms_external_uq'));
+  assert.ok(!/ALTER TABLE (?!boms\b)\w+/i.test(mig034), 'Migration 034 must only alter boms table');
+  assert.ok(bootstrap.includes('034_boms_external_id.sql'));
+  assert.ok(bootstrap.includes('boms_external_id_ready'));
+
+  const vercelJson = JSON.parse(fs.readFileSync(path.resolve('vercel.json'), 'utf8'));
+  const includeFiles = String(vercelJson?.functions?.['api/index.ts']?.includeFiles || '');
+  assert.ok(includeFiles.includes('src/db/migrations/**'), 'vercel.json must include src/db/migrations/**');
+  assert.ok(includeFiles.includes('node_modules/pdfkit/**'), 'vercel.json must keep pdfkit/**');
+
+  assert.ok(importRoutes.includes("raw === 'boms' || raw === 'bom'"));
+  assert.ok(importRoutes.includes('groupRawBomRows(parsed.rows)'));
+  assert.ok(importService.includes('previewBomsImport'));
+  assert.ok(importService.includes('commitBomsImportBatch'));
+  assert.ok(importService.includes('UOM_MISMATCH'));
+  assert.ok(importService.includes('PRODUCT_INACTIVE'));
+  assert.ok(importService.includes('dilewati: BoM sudah dipakai MO'));
+  assert.ok(!/\bcreateBom\(/.test(importService), 'BoM import must NEVER call createBom()');
+  assert.ok(importService.includes('countBomReferences'));
+
+  assert.ok(dialog.includes("BOM_BPOM_STATUS_OPTIONS"));
+  assert.ok(dialog.includes("BOM_DOSAGE_FORM_OPTIONS"));
+  assert.ok(dialog.includes("'Draft R&D'"));
+
+  const mfgView = fs.readFileSync(path.resolve('src/components/odoo/OdooManufacturingView.tsx'), 'utf8');
+  assert.ok(mfgView.includes('entity="bom"'));
+  assert.ok(mfgView.includes("t('manufacturing.bom.importBtn')"));
+  console.log('PASS: Step 3 static checks (migration 034, bootstrap, vercel.json, no createBom, UoM/inactive/MO guards, UI wired)');
+
   console.log('[DB-SKIP]: previewProductsImport duplicate SKU vs live DB & empty external_id SKU fallback lookup require PostgreSQL.');
   console.log('[DB-SKIP]: previewProductsImport & commitProductsImportBatch rejecting SKU collision against shared product (company_id NULL, is_shared=true) even with allowSkuFallback=true require PostgreSQL.');
   console.log('[DB-SKIP]: previewProductsImport & commitProductsImportBatch with shareToAllCompanies=true rejecting SKU collision across all companies require PostgreSQL.');
   console.log('[DB-SKIP]: commitProductsImportBatch idempotent re-import & cross-company isolation require PostgreSQL.');
   console.log('[DB-SKIP]: rollbackImportBatch rejecting older batch when newer active batch touched overlapping rows requires PostgreSQL + audit_logs.');
   console.log('[DB-SKIP]: FK-guarded rollback when product is referenced by BoM/stock_lots/SO/PO requires PostgreSQL.');
+  console.log('[DB-SKIP]: previewBomsImport & commitBomsImportBatch live SKU lookup (shared visible, inactive rejected), UoM mismatch vs ERP products.uom, and 2nd BoM same product draft status require PostgreSQL.');
+  console.log('[DB-SKIP]: commitBomsImportBatch idempotent re-import replacing bom_lines & skipping BoM already referenced by manufacturing_orders require PostgreSQL.');
+  console.log('[DB-SKIP]: rollbackImportBatch deleting imported boms/bom_lines & rejecting when referenced by MO/SO/Unbuild or newer overlapping batch require PostgreSQL.');
   console.log('ALL ODOO IMPORT CHECKS PASSED');
 }
 

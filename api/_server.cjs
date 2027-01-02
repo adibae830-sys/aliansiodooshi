@@ -458,6 +458,8 @@ var init_schema = __esm({
       // 'flexible' | 'warning' | 'strict'
       maklonFeePerUnit: (0, import_pg_core.integer)("maklon_fee_per_unit").notNull().default(0),
       notes: (0, import_pg_core.text)("notes"),
+      externalSource: (0, import_pg_core.text)("external_source"),
+      externalId: (0, import_pg_core.text)("external_id"),
       createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
     });
     bomLines = (0, import_pg_core.pgTable)("bom_lines", {
@@ -2558,7 +2560,24 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
     hasMissingProductsIsActive = !activeRes.rows[0]?.exists;
   } catch {
   }
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses && !hasNonNullableExpensePublicUrl && !hasMissingExpenseReports && !hasMissingRepair && !hasMissingRepairParity && !hasMissingLookupIndexes && !hasMissingDecimalTaxRate && !hasMissingImportInfra && !hasMissingProductsIsActive) {
+  let hasMissingBomsExternalId = false;
+  try {
+    const bomExtRes = await pool.query(
+      `SELECT
+         (
+           SELECT COUNT(*)::int
+           FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND table_name = 'boms'
+             AND column_name IN ('external_source', 'external_id')
+         ) AS cnt,
+         (to_regclass('public.idx_boms_external_uq') IS NOT NULL) AS has_idx`
+    );
+    const row = bomExtRes.rows[0];
+    hasMissingBomsExternalId = Number(row?.cnt || 0) < 2 || !row?.has_idx;
+  } catch {
+  }
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses && !hasNonNullableExpensePublicUrl && !hasMissingExpenseReports && !hasMissingRepair && !hasMissingRepairParity && !hasMissingLookupIndexes && !hasMissingDecimalTaxRate && !hasMissingImportInfra && !hasMissingProductsIsActive && !hasMissingBomsExternalId) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -2814,12 +2833,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlProductsIsActive);
     }
+    if (hasMissingBomsExternalId) {
+      const sqlBomsExternalId = await readMigrationSqlFile("034_boms_external_id.sql");
+      if (!sqlBomsExternalId) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 034_boms_external_id.sql belum diterapkan di database. Jalankan src/db/migrations/034_boms_external_id.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlBomsExternalId);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : hasNonNullableExpensePublicUrl ? "Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda." : hasMissingExpenseReports ? "Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda." : hasMissingRepair ? "Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda." : hasMissingRepairParity ? "Migrasi Paritas Repair Odoo (029) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda." : hasMissingLookupIndexes ? "Migrasi Indeks Lookup (030) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/030_lookup_trgm_indexes.sql pada SQL Editor Supabase Anda." : hasMissingDecimalTaxRate ? "Migrasi Tarif Pajak Desimal (031) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/031_decimal_tax_rate.sql pada SQL Editor Supabase Anda." : hasMissingImportInfra ? "Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda." : hasMissingProductsIsActive ? "Migrasi Arsip Produk (033) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : hasNonNullableExpensePublicUrl ? "Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda." : hasMissingExpenseReports ? "Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda." : hasMissingRepair ? "Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda." : hasMissingRepairParity ? "Migrasi Paritas Repair Odoo (029) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda." : hasMissingLookupIndexes ? "Migrasi Indeks Lookup (030) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/030_lookup_trgm_indexes.sql pada SQL Editor Supabase Anda." : hasMissingDecimalTaxRate ? "Migrasi Tarif Pajak Desimal (031) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/031_decimal_tax_rate.sql pada SQL Editor Supabase Anda." : hasMissingImportInfra ? "Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda." : hasMissingProductsIsActive ? "Migrasi Arsip Produk (033) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda." : hasMissingBomsExternalId ? "Migrasi External ID BoM (034) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/034_boms_external_id.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -3521,13 +3550,30 @@ async function runFastSchemaProbe() {
            WHERE n.nspname = 'public' AND c.relname = 'products'
              AND a.attname = 'is_active' AND a.attnum > 0 AND NOT a.attisdropped
          )
-       ) AS products_archive_ready`,
+       ) AS products_archive_ready,
+       (
+         to_regclass('public.idx_boms_external_uq') IS NOT NULL AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'boms'
+             AND a.attname = 'external_source' AND a.attnum > 0 AND NOT a.attisdropped
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'boms'
+             AND a.attname = 'external_id' AND a.attnum > 0 AND NOT a.attisdropped
+         )
+       ) AS boms_external_id_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
   return {
     allTablesPresent: (row?.table_count ?? 0) === FAST_PROBE_TABLES.length,
-    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT && (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT && Boolean(row?.expense_attachments_private_ready) && Boolean(row?.expense_reports_ready) && Boolean(row?.repair_ready) && Boolean(row?.products_archive_ready),
+    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT && (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT && Boolean(row?.expense_attachments_private_ready) && Boolean(row?.expense_reports_ready) && Boolean(row?.repair_ready) && Boolean(row?.products_archive_ready) && Boolean(row?.boms_external_id_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready)
@@ -5799,7 +5845,9 @@ function normalizeLegacyBom(row) {
     activatedByUserId: null,
     bomType: "manufacture",
     subcontractVendorId: null,
-    consumption: "flexible"
+    consumption: "flexible",
+    externalSource: null,
+    externalId: null
   };
 }
 function normalizeLegacyBomLine(row) {
@@ -39413,6 +39461,30 @@ var PRODUCT_TEMPLATE_HEADERS = [
   "tags",
   "internal_notes"
 ];
+var BOM_TEMPLATE_HEADERS = [
+  "id",
+  "product_tmpl_id",
+  "product_qty",
+  "product_uom_id",
+  "type",
+  "bom_line_ids/product_id",
+  "bom_line_ids/product_qty",
+  "bom_line_ids/product_uom_id"
+];
+var BOM_DOSAGE_FORM_OPTIONS = [
+  "Kapsul",
+  "Sirup",
+  "Teh Celup",
+  "Serbuk Instan",
+  "Minyak Balur"
+];
+var BOM_BPOM_STATUS_OPTIONS = [
+  "Draft R&D",
+  "Uji Stabilitas",
+  "Terdaftar"
+];
+var BOM_DEFAULT_BPOM_STATUS = "Draft R&D";
+var BOM_DEFAULT_DOSAGE_FORM = "Kapsul";
 var FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
 var PHONE_PLUS_ALLOWED_RE = /^\+\d{6,15}$/;
 var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -39707,14 +39779,22 @@ function parseCsvText(rawText) {
   row.push(cell);
   if (row.some((c) => c.trim() !== "")) matrix.push(row);
   if (matrix.length === 0) return { headers: [], rows: [] };
-  const headers = matrix[0].map((h) => h.trim());
+  const rawHeaders = matrix[0].map((h) => h.trim());
+  const seenNormalizedHeaders = /* @__PURE__ */ new Set();
+  const keepCol = rawHeaders.map((h) => {
+    if (!h) return false;
+    const norm = normalizeHeaderKey(h);
+    if (!norm || seenNormalizedHeaders.has(norm)) return false;
+    seenNormalizedHeaders.add(norm);
+    return true;
+  });
+  const headers = rawHeaders.filter((_, idx) => keepCol[idx]);
   const rows = [];
   for (let r = 1; r < matrix.length; r++) {
     const rec = {};
-    for (let c = 0; c < headers.length; c++) {
-      const key = headers[c];
-      if (!key) continue;
-      rec[key] = matrix[r][c] ?? "";
+    for (let c = 0; c < rawHeaders.length; c++) {
+      if (!keepCol[c]) continue;
+      rec[rawHeaders[c]] = matrix[r][c] ?? "";
     }
     rows.push(rec);
   }
@@ -39760,14 +39840,33 @@ var PRODUCT_HEADER_ALIASES = {
   internal_notes: ["internal_notes", "description"],
   bpom_reg_number: ["bpom_reg_number"]
 };
+var BOM_HEADER_ALIASES = {
+  external_id: ["id", "external_id", "externalid"],
+  product_ref: ["product_tmpl_id", "product", "product_id"],
+  qty: ["product_qty", "quantity", "qty", "batch_size"],
+  uom: ["product_uom_id", "unit_of_measure", "uom", "uom_id"],
+  type: ["type", "bom_type"],
+  line_product_ref: [
+    "bom_line_ids/product_id",
+    "components/component",
+    "components/product",
+    "component_id",
+    "component"
+  ],
+  line_qty: ["bom_line_ids/product_qty", "components/quantity", "component_qty"],
+  line_uom: ["bom_line_ids/product_uom_id", "components/unit_of_measure", "component_uom"]
+};
 var KNOWN_PARTNER_HEADER_KEYS = new Set(
   Object.values(PARTNER_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
 );
 var KNOWN_PRODUCT_HEADER_KEYS = new Set(
   Object.values(PRODUCT_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
 );
+var KNOWN_BOM_HEADER_KEYS = new Set(
+  Object.values(BOM_HEADER_ALIASES).flatMap((arr) => arr.map(normalizeHeaderKey))
+);
 function findIgnoredImportHeaders(entity, rawHeaders) {
-  const known = entity === "partners" ? KNOWN_PARTNER_HEADER_KEYS : KNOWN_PRODUCT_HEADER_KEYS;
+  const known = entity === "partners" ? KNOWN_PARTNER_HEADER_KEYS : entity === "products" ? KNOWN_PRODUCT_HEADER_KEYS : KNOWN_BOM_HEADER_KEYS;
   const seen = /* @__PURE__ */ new Set();
   const ignored = [];
   for (const h of rawHeaders) {
@@ -40280,6 +40379,331 @@ function evaluateProductSkuConflict(params) {
     message: `SKU "${params.sku}" sudah dipakai produk lain (#${activeCompanyMatch.id}: ${activeCompanyMatch.name}) di perusahaan ini.`
   };
 }
+var BRACKET_SKU_RE = /^\[([^\]]+)\]/;
+function extractSkuFromBracketRef(raw) {
+  const s = cleanCellString(raw);
+  if (!s) {
+    return { ok: false, reason: "referensi produk tanpa kode SKU" };
+  }
+  const match = BRACKET_SKU_RE.exec(s);
+  const sku = match?.[1]?.trim() || "";
+  if (!sku) {
+    return {
+      ok: false,
+      reason: `referensi produk tanpa kode SKU: "${s}" (gunakan format "[SKU] Nama").`
+    };
+  }
+  return { ok: true, sku, label: s };
+}
+function groupRawBomRows(rawRows) {
+  const grouped = [];
+  let current = null;
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i] || {};
+    const rowNumber = i + 2;
+    const externalId = cleanCellString(getField(row, BOM_HEADER_ALIASES.external_id));
+    const productRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.product_ref));
+    const qty = cleanCellString(getField(row, BOM_HEADER_ALIASES.qty));
+    const uom = cleanCellString(getField(row, BOM_HEADER_ALIASES.uom));
+    const type = cleanCellString(getField(row, BOM_HEADER_ALIASES.type));
+    const componentRef = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_product_ref));
+    const lineQty = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_qty));
+    const lineUom = cleanCellString(getField(row, BOM_HEADER_ALIASES.line_uom));
+    const hasBomHeader = Boolean(externalId || productRef || qty || uom || type);
+    const hasLine = Boolean(componentRef || lineQty || lineUom);
+    if (!hasBomHeader && !hasLine) {
+      continue;
+    }
+    if (hasBomHeader) {
+      current = {
+        rowNumber,
+        externalId,
+        productRef,
+        qty,
+        uom,
+        type,
+        lines: []
+      };
+      if (hasLine) {
+        current.lines.push({ rowNumber, componentRef, qty: lineQty, uom: lineUom });
+      }
+      grouped.push(current);
+      continue;
+    }
+    if (current) {
+      current.lines.push({ rowNumber, componentRef, qty: lineQty, uom: lineUom });
+    } else {
+      grouped.push({
+        rowNumber,
+        externalId: "",
+        productRef: "",
+        qty: "",
+        uom: "",
+        type: "",
+        lines: [{ rowNumber, componentRef, qty: lineQty, uom: lineUom }],
+        orphanContinuation: true
+      });
+    }
+  }
+  return grouped;
+}
+function hasMoreDecimalsThan(num2, maxDecimals) {
+  const factor = Math.pow(10, maxDecimals);
+  return Math.abs(num2 * factor - Math.round(num2 * factor)) > 1e-6;
+}
+function validateBomImportObject(raw, options) {
+  const issues = [];
+  const numberFormat = options?.numberFormat || "en-US";
+  const rowNumber = Number.isFinite(raw?.rowNumber) && raw.rowNumber > 0 ? Math.floor(raw.rowNumber) : 2;
+  const externalId = cleanCellString(raw?.externalId);
+  const pushIssue = (field, code, message, issueRow = rowNumber) => {
+    issues.push({ row: issueRow, externalId, field, code, message });
+  };
+  if (raw?.orphanContinuation) {
+    pushIssue(
+      "product_tmpl_id",
+      "ORPHAN_COMPONENT_ROW",
+      "Baris komponen ditemukan sebelum ada baris header BoM di atasnya."
+    );
+    return { ok: false, issues };
+  }
+  if (!externalId) {
+    pushIssue("id", "EXTERNAL_ID_REQUIRED", "External ID (id) BoM wajib diisi.");
+  } else if (externalId.length > 120) {
+    pushIssue("id", "TOO_LONG", "External ID maksimal 120 karakter.");
+  } else {
+    const fc = checkTextFormulaInjection(externalId);
+    if (!fc.ok) pushIssue("id", "FORMULA_INJECTION", fc.reason);
+  }
+  const productRef = cleanCellString(raw?.productRef);
+  let productSku = "";
+  const prodExtract = extractSkuFromBracketRef(productRef);
+  if (!prodExtract.ok) {
+    pushIssue("product_tmpl_id", "MISSING_PRODUCT_SKU", prodExtract.reason);
+  } else {
+    const fcRef = checkTextFormulaInjection(productRef);
+    const fcSku = checkTextFormulaInjection(prodExtract.sku);
+    if (!fcRef.ok) pushIssue("product_tmpl_id", "FORMULA_INJECTION", fcRef.reason);
+    else if (!fcSku.ok) pushIssue("product_tmpl_id", "FORMULA_INJECTION", fcSku.reason);
+    else productSku = prodExtract.sku;
+  }
+  const rawQtyStr = cleanCellString(raw?.qty);
+  let qty = 0;
+  if (!rawQtyStr) {
+    pushIssue("product_qty", "REQUIRED", "Kuantitas BoM (product_qty) wajib diisi dan > 0.");
+  } else {
+    const qtyRes = parseImportNumber(rawQtyStr, numberFormat);
+    if (!qtyRes.ok) {
+      pushIssue("product_qty", "INVALID_NUMBER", qtyRes.reason);
+    } else {
+      const cleaned = cleanFloatNoise(qtyRes.value);
+      if (cleaned <= 0) {
+        pushIssue("product_qty", "NON_POSITIVE", "Kuantitas BoM (product_qty) harus lebih dari 0.");
+      } else if (hasMoreDecimalsThan(cleaned, 2)) {
+        pushIssue(
+          "product_qty",
+          "TOO_MANY_DECIMALS",
+          "Kuantitas BoM (product_qty) maksimal 2 angka desimal (NUMERIC(12,2))."
+        );
+      } else {
+        qty = Math.round(cleaned * 100) / 100;
+      }
+    }
+  }
+  const rawUomStr = cleanCellString(raw?.uom);
+  const uom = normalizeImportUom(rawUomStr);
+  if (!rawUomStr) {
+    pushIssue("product_uom_id", "INVALID_UOM", "Satuan BoM (product_uom_id) wajib diisi.");
+  } else {
+    const fc = checkTextFormulaInjection(rawUomStr);
+    if (!fc.ok) pushIssue("product_uom_id", "FORMULA_INJECTION", fc.reason);
+    else if (!uom) {
+      pushIssue(
+        "product_uom_id",
+        "INVALID_UOM",
+        `Satuan BoM "${rawUomStr}" tidak dikenali dalam kamus UoM.`
+      );
+    }
+  }
+  const rawTypeStr = cleanCellString(raw?.type).replace(/\s+/g, " ");
+  const typeNorm = rawTypeStr.toLowerCase();
+  let bomType = null;
+  if (!typeNorm || typeNorm === "manufacture this product" || typeNorm === "manufacture" || typeNorm === "normal" || typeNorm === "produksi") {
+    bomType = "manufacture";
+  } else if (typeNorm === "kit" || typeNorm === "phantom") {
+    bomType = "kit";
+  } else if (typeNorm === "subcontracting" || typeNorm === "subcontract" || typeNorm === "subkontrak") {
+    pushIssue("type", "SUBCONTRACT_NOT_SUPPORTED", "subkontrak belum didukung impor.");
+  } else {
+    pushIssue(
+      "type",
+      "INVALID_ENUM",
+      `Tipe BoM "${rawTypeStr}" tidak valid (gunakan "Manufacture this product" atau "Kit").`
+    );
+  }
+  const requestedDosage = cleanCellString(options?.dosageForm) || BOM_DEFAULT_DOSAGE_FORM;
+  const dosageForm = BOM_DOSAGE_FORM_OPTIONS.includes(requestedDosage) ? requestedDosage : null;
+  if (!dosageForm) {
+    pushIssue(
+      "dosage_form",
+      "INVALID_ENUM",
+      `Bentuk sediaan "${requestedDosage}" tidak valid.`
+    );
+  }
+  const requestedBpom = cleanCellString(options?.bpomStatus) || BOM_DEFAULT_BPOM_STATUS;
+  const bpomStatus = BOM_BPOM_STATUS_OPTIONS.includes(requestedBpom) ? requestedBpom : null;
+  if (!bpomStatus) {
+    pushIssue(
+      "bpom_status",
+      "INVALID_ENUM",
+      `Status BPOM "${requestedBpom}" tidak valid.`
+    );
+  }
+  const rawLines = Array.isArray(raw?.lines) ? raw.lines : [];
+  const normalizedLines = [];
+  const seenCompSkus = /* @__PURE__ */ new Set();
+  if (rawLines.length === 0) {
+    pushIssue(
+      "bom_line_ids/product_id",
+      "NO_COMPONENTS",
+      "BoM wajib memiliki minimal 1 baris komponen."
+    );
+  } else {
+    for (const line of rawLines) {
+      const lineRow = Number.isFinite(line?.rowNumber) && line.rowNumber > 0 ? Math.floor(line.rowNumber) : rowNumber;
+      const compRef = cleanCellString(line?.componentRef);
+      let compSku = "";
+      const compExtract = extractSkuFromBracketRef(compRef);
+      if (!compExtract.ok) {
+        pushIssue("bom_line_ids/product_id", "MISSING_COMPONENT_SKU", compExtract.reason, lineRow);
+      } else {
+        const fcCompRef = checkTextFormulaInjection(compRef);
+        const fcCompSku = checkTextFormulaInjection(compExtract.sku);
+        if (!fcCompRef.ok) pushIssue("bom_line_ids/product_id", "FORMULA_INJECTION", fcCompRef.reason, lineRow);
+        else if (!fcCompSku.ok) pushIssue("bom_line_ids/product_id", "FORMULA_INJECTION", fcCompSku.reason, lineRow);
+        else {
+          compSku = compExtract.sku;
+          const lowerComp = compSku.toLowerCase();
+          if (productSku && lowerComp === productSku.toLowerCase()) {
+            pushIssue(
+              "bom_line_ids/product_id",
+              "SELF_COMPONENT",
+              `Komponen "${compSku}" tidak boleh sama dengan produk jadi BoM.`,
+              lineRow
+            );
+          } else if (seenCompSkus.has(lowerComp)) {
+            pushIssue(
+              "bom_line_ids/product_id",
+              "DUPLICATE_COMPONENT",
+              `Komponen SKU "${compSku}" duplikat di dalam satu BoM.`,
+              lineRow
+            );
+          } else {
+            seenCompSkus.add(lowerComp);
+          }
+        }
+      }
+      const rawLineQty = cleanCellString(line?.qty);
+      let lineQtyNum = 0;
+      if (!rawLineQty) {
+        pushIssue(
+          "bom_line_ids/product_qty",
+          "REQUIRED",
+          "Kuantitas komponen (bom_line_ids/product_qty) wajib diisi dan > 0.",
+          lineRow
+        );
+      } else {
+        const lqRes = parseImportNumber(rawLineQty, numberFormat);
+        if (!lqRes.ok) {
+          pushIssue("bom_line_ids/product_qty", "INVALID_NUMBER", lqRes.reason, lineRow);
+        } else {
+          const cleaned = cleanFloatNoise(lqRes.value);
+          if (cleaned <= 0) {
+            pushIssue(
+              "bom_line_ids/product_qty",
+              "NON_POSITIVE",
+              "Kuantitas komponen harus lebih dari 0.",
+              lineRow
+            );
+          } else if (hasMoreDecimalsThan(cleaned, 3)) {
+            pushIssue(
+              "bom_line_ids/product_qty",
+              "TOO_MANY_DECIMALS",
+              "Kuantitas komponen maksimal 3 angka desimal (NUMERIC(12,3)).",
+              lineRow
+            );
+          } else {
+            lineQtyNum = Math.round(cleaned * 1e3) / 1e3;
+          }
+        }
+      }
+      const rawLineUom = cleanCellString(line?.uom);
+      const lineUom = normalizeImportUom(rawLineUom);
+      if (!rawLineUom) {
+        pushIssue(
+          "bom_line_ids/product_uom_id",
+          "INVALID_UOM",
+          "Satuan komponen (bom_line_ids/product_uom_id) wajib diisi.",
+          lineRow
+        );
+      } else {
+        const fc = checkTextFormulaInjection(rawLineUom);
+        if (!fc.ok) pushIssue("bom_line_ids/product_uom_id", "FORMULA_INJECTION", fc.reason, lineRow);
+        else if (!lineUom) {
+          pushIssue(
+            "bom_line_ids/product_uom_id",
+            "INVALID_UOM",
+            `Satuan komponen "${rawLineUom}" tidak dikenali dalam kamus UoM.`,
+            lineRow
+          );
+        }
+      }
+      if (compSku && lineQtyNum > 0 && lineUom) {
+        normalizedLines.push({
+          rowNumber: lineRow,
+          componentRef: compRef,
+          componentSku: compSku,
+          qty: lineQtyNum,
+          uom: lineUom
+        });
+      }
+    }
+  }
+  if (issues.length > 0 || !productSku || !uom || !bomType || !dosageForm || !bpomStatus) {
+    return { ok: false, issues };
+  }
+  return {
+    ok: true,
+    issues: [],
+    data: {
+      rowNumber,
+      externalId,
+      productRef,
+      productSku,
+      qty,
+      uom,
+      bomType,
+      dosageForm,
+      bpomStatus,
+      lines: normalizedLines,
+      isShared: Boolean(options?.shareToAllCompanies)
+    }
+  };
+}
+function normalizedUomMatchesProduct(importUom, erpUom) {
+  const imp = normalizeImportUom(importUom) || importUom.trim().toLowerCase();
+  const erp = normalizeImportUom(erpUom) || erpUom.trim().toLowerCase();
+  return imp === erp;
+}
+function allocateBomCode(sku, usedCodesLower) {
+  const base = `BOM-${sku.trim().toUpperCase()}`;
+  if (!usedCodesLower.has(base.toLowerCase())) return base;
+  let seq = 2;
+  while (usedCodesLower.has(`${base}-${seq}`.toLowerCase())) {
+    seq++;
+  }
+  return `${base}-${seq}`;
+}
 function buildCsvTemplateString(entity) {
   if (entity === "partners") {
     const header2 = PARTNER_TEMPLATE_HEADERS.join(",");
@@ -40297,6 +40721,44 @@ function buildCsvTemplateString(entity) {
     ].join(",");
     return `\uFEFF${header2}
 ${example2}
+`;
+  }
+  if (entity === "boms") {
+    const header2 = BOM_TEMPLATE_HEADERS.join(",");
+    const row1 = [
+      "__export__.mrp_bom_9001_contoh01",
+      '"[CONTOH-FG-001] Kapsul Herbal Fiktif 500mg"',
+      "10.0",
+      "Pcs",
+      "Manufacture this product",
+      '"[CONTOH-BB-001] Ekstrak Kunyit Fiktif"',
+      "500.0",
+      "g"
+    ].join(",");
+    const row2 = [
+      "",
+      "",
+      "",
+      "",
+      "",
+      '"[CONTOH-BK-001] Botol HDPE 100ml Fiktif"',
+      "10.0",
+      "Pcs"
+    ].join(",");
+    const row3 = [
+      "",
+      "",
+      "",
+      "",
+      "",
+      '"[CONTOH-BK-002] Stiker Label Fiktif"',
+      "10.0",
+      "Pcs"
+    ].join(",");
+    return `\uFEFF${header2}
+${row1}
+${row2}
+${row3}
 `;
   }
   const header = PRODUCT_TEMPLATE_HEADERS.join(",");
@@ -40353,7 +40815,7 @@ function resolveIgnoredColumns(entity, rawRows, explicitHeaders) {
 function generateImportBatchCode(entity) {
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
   const rand = import_node_crypto4.default.randomBytes(3).toString("hex").toUpperCase();
-  const prefix = entity === "partners" ? "PRT" : "PRD";
+  const prefix = entity === "partners" ? "PRT" : entity === "products" ? "PRD" : "BOM";
   return `${prefix}-${stamp}-${rand}`;
 }
 function buildBatchExternalSource(entity, batchCode) {
@@ -41259,6 +41721,650 @@ async function commitProductsImportBatch(tx, ctx, rawRows, options) {
     issues
   };
 }
+function pickProductBySku(bySku, sku, activeCompanyId) {
+  const list = bySku.get(sku.toLowerCase());
+  if (!list || list.length === 0) return null;
+  return list.find((p) => p.companyId === activeCompanyId) || list.find((p) => p.isShared || p.companyId === null) || list[0];
+}
+async function previewBomsImport(tx, ctx, rawBoms, options) {
+  assertBatchLength(rawBoms);
+  const batchCode = assertValidBatchCode(options?.batchCode) || generateImportBatchCode("boms");
+  const shareToAll = Boolean(options?.shareToAllCompanies);
+  const rowOffset = Math.max(0, Math.floor(Number(options?.rowOffset || 0)));
+  const ignoredColumns = options?.headers ? findIgnoredImportHeaders("boms", options.headers) : [];
+  const parsed = [];
+  const seenExtIds = /* @__PURE__ */ new Set();
+  const extIdsToLookup = [];
+  const lowerSkusToLookup = /* @__PURE__ */ new Set();
+  for (let i = 0; i < rawBoms.length; i++) {
+    const rawBom = rawBoms[i] || {};
+    const fallbackRowNum = rowOffset + i + 2;
+    const bomRowNum = Number.isFinite(rawBom.rowNumber) && rawBom.rowNumber > 0 ? Math.floor(rawBom.rowNumber) : fallbackRowNum;
+    const res = validateBomImportObject(
+      { ...rawBom, rowNumber: bomRowNum },
+      {
+        numberFormat: options?.numberFormat || "en-US",
+        dosageForm: options?.dosageForm,
+        bpomStatus: options?.bpomStatus,
+        shareToAllCompanies: shareToAll
+      }
+    );
+    const rawExtId = res.data?.externalId || String(rawBom.externalId || "").trim();
+    const rawProductRef = String(rawBom.productRef || "-").trim() || "-";
+    const rawComponentCount = Array.isArray(rawBom.lines) ? rawBom.lines.length : 0;
+    if (res.ok && res.data) {
+      if (seenExtIds.has(res.data.externalId)) {
+        parsed.push({
+          rowNumber: bomRowNum,
+          rawExtId: res.data.externalId,
+          rawProductRef,
+          rawComponentCount,
+          ok: false,
+          issues: [
+            {
+              row: bomRowNum,
+              externalId: res.data.externalId,
+              field: "id",
+              code: "DUPLICATE_IN_FILE",
+              message: `External ID BoM "${res.data.externalId}" duplikat di dalam batch.`
+            }
+          ]
+        });
+        continue;
+      }
+      seenExtIds.add(res.data.externalId);
+      extIdsToLookup.push(res.data.externalId);
+      lowerSkusToLookup.add(res.data.productSku.toLowerCase());
+      for (const ln of res.data.lines) {
+        lowerSkusToLookup.add(ln.componentSku.toLowerCase());
+      }
+    }
+    parsed.push({
+      rowNumber: bomRowNum,
+      rawExtId,
+      rawProductRef,
+      rawComponentCount,
+      ok: res.ok,
+      data: res.data,
+      issues: res.issues
+    });
+  }
+  const skuLookupScope = getProductSkuLookupScope(shareToAll);
+  const skuList = Array.from(lowerSkusToLookup);
+  const [existingBomRows, productRows, companyBomCodesRows] = await Promise.all([
+    extIdsToLookup.length > 0 ? tx.select({
+      id: boms.id,
+      code: boms.code,
+      externalId: boms.externalId,
+      productId: boms.productId,
+      isActive: boms.isActive,
+      versionStatus: boms.versionStatus
+    }).from(boms).where(
+      (0, import_drizzle_orm22.and)(
+        (0, import_drizzle_orm22.inArray)(boms.externalId, extIdsToLookup),
+        (0, import_drizzle_orm22.eq)(boms.companyId, ctx.activeCompanyId)
+      )
+    ) : Promise.resolve([]),
+    skuList.length > 0 ? tx.select({
+      id: products.id,
+      sku: products.sku,
+      name: products.name,
+      uom: products.uom,
+      isActive: products.isActive,
+      companyId: products.companyId,
+      isShared: products.isShared
+    }).from(products).where(
+      skuLookupScope === "all_companies" ? (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, skuList) : (0, import_drizzle_orm22.and)(
+        (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, skuList),
+        (0, import_drizzle_orm22.or)((0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId), (0, import_drizzle_orm22.eq)(products.isShared, true))
+      )
+    ) : Promise.resolve([]),
+    tx.select({ code: boms.code }).from(boms).where((0, import_drizzle_orm22.eq)(boms.companyId, ctx.activeCompanyId))
+  ]);
+  const byExtId = new Map(existingBomRows.filter((r) => r.externalId).map((r) => [r.externalId, r]));
+  const matchedBomIds = existingBomRows.map((r) => r.id);
+  const bySku = /* @__PURE__ */ new Map();
+  for (const r of productRows) {
+    const k = r.sku.toLowerCase();
+    const list = bySku.get(k);
+    if (list) list.push(r);
+    else bySku.set(k, [r]);
+  }
+  const fgProductIds = Array.from(
+    new Set(
+      parsed.filter((p) => p.ok && p.data).map((p) => pickProductBySku(bySku, p.data.productSku, ctx.activeCompanyId)?.id).filter((id) => typeof id === "number")
+    )
+  );
+  const [moUsageRows, activeBomRows] = await Promise.all([
+    matchedBomIds.length > 0 ? tx.select({
+      bomId: manufacturingOrders.bomId,
+      cnt: import_drizzle_orm22.sql`count(*)::int`
+    }).from(manufacturingOrders).where((0, import_drizzle_orm22.inArray)(manufacturingOrders.bomId, matchedBomIds)).groupBy(manufacturingOrders.bomId) : Promise.resolve([]),
+    fgProductIds.length > 0 ? tx.select({
+      id: boms.id,
+      productId: boms.productId,
+      isActive: boms.isActive,
+      versionStatus: boms.versionStatus
+    }).from(boms).where(
+      (0, import_drizzle_orm22.and)(
+        (0, import_drizzle_orm22.eq)(boms.companyId, ctx.activeCompanyId),
+        (0, import_drizzle_orm22.inArray)(boms.productId, fgProductIds),
+        (0, import_drizzle_orm22.or)((0, import_drizzle_orm22.eq)(boms.isActive, true), (0, import_drizzle_orm22.eq)(boms.versionStatus, "active"))
+      )
+    ) : Promise.resolve([])
+  ]);
+  const moCountByBomId = new Map(moUsageRows.map((r) => [r.bomId, Number(r.cnt || 0)]));
+  const activeProductIds = new Set(activeBomRows.map((r) => r.productId));
+  const usedCodesLower = new Set(companyBomCodesRows.map((r) => r.code.toLowerCase()));
+  const previewRows = [];
+  const allIssues = [];
+  let willInsert = 0;
+  let willUpdate = 0;
+  let willSkip = 0;
+  let failed = 0;
+  for (const p of parsed) {
+    if (!p.ok || !p.data) {
+      failed++;
+      allIssues.push(...p.issues);
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: p.rawExtId || "-",
+        label: p.rawProductRef,
+        bomCode: "-",
+        productLabel: p.rawProductRef,
+        componentCount: p.rawComponentCount,
+        action: "error",
+        matchedBy: null,
+        issues: p.issues
+      });
+      continue;
+    }
+    const rowIssues = [];
+    const fgProd = pickProductBySku(bySku, p.data.productSku, ctx.activeCompanyId);
+    if (!fgProd) {
+      rowIssues.push({
+        row: p.rowNumber,
+        externalId: p.data.externalId,
+        field: "product_tmpl_id",
+        code: "PRODUCT_NOT_FOUND",
+        message: `Produk jadi SKU "${p.data.productSku}" tidak ditemukan di perusahaan aktif.`
+      });
+    } else if (!fgProd.isActive) {
+      rowIssues.push({
+        row: p.rowNumber,
+        externalId: p.data.externalId,
+        field: "product_tmpl_id",
+        code: "PRODUCT_INACTIVE",
+        message: `Produk jadi [${fgProd.sku}] ${fgProd.name} sudah diarsipkan/nonaktif.`
+      });
+    } else if (!normalizedUomMatchesProduct(p.data.uom, fgProd.uom)) {
+      rowIssues.push({
+        row: p.rowNumber,
+        externalId: p.data.externalId,
+        field: "product_uom_id",
+        code: "UOM_MISMATCH",
+        message: `Satuan BoM "${p.data.uom}" berbeda dengan satuan produk jadi [${fgProd.sku}] di ERP ("${fgProd.uom}"). Konversi satuan otomatis tidak didukung.`
+      });
+    }
+    for (const line of p.data.lines) {
+      const compProd = pickProductBySku(bySku, line.componentSku, ctx.activeCompanyId);
+      if (!compProd) {
+        rowIssues.push({
+          row: line.rowNumber,
+          externalId: p.data.externalId,
+          field: "bom_line_ids/product_id",
+          code: "COMPONENT_NOT_FOUND",
+          message: `Komponen SKU "${line.componentSku}" tidak ditemukan di perusahaan aktif.`
+        });
+      } else if (!compProd.isActive) {
+        rowIssues.push({
+          row: line.rowNumber,
+          externalId: p.data.externalId,
+          field: "bom_line_ids/product_id",
+          code: "PRODUCT_INACTIVE",
+          message: `Komponen [${compProd.sku}] ${compProd.name} sudah diarsipkan/nonaktif.`
+        });
+      } else if (!normalizedUomMatchesProduct(line.uom, compProd.uom)) {
+        rowIssues.push({
+          row: line.rowNumber,
+          externalId: p.data.externalId,
+          field: "bom_line_ids/product_uom_id",
+          code: "UOM_MISMATCH",
+          message: `Satuan komponen [${compProd.sku}] "${line.uom}" berbeda dengan satuan di ERP ("${compProd.uom}"). Konversi satuan otomatis tidak didukung.`
+        });
+      }
+    }
+    const fgLabel = fgProd ? `[${fgProd.sku}] ${fgProd.name}` : p.data.productRef;
+    if (rowIssues.length > 0 || !fgProd) {
+      failed++;
+      allIssues.push(...rowIssues);
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: p.data.externalId,
+        label: fgLabel,
+        bomCode: "-",
+        productLabel: fgLabel,
+        componentCount: p.data.lines.length,
+        action: "error",
+        matchedBy: null,
+        issues: rowIssues
+      });
+      continue;
+    }
+    const existing = byExtId.get(p.data.externalId);
+    if (existing) {
+      const moCount = moCountByBomId.get(existing.id) || 0;
+      if (moCount > 0) {
+        willSkip++;
+        previewRows.push({
+          rowNumber: p.rowNumber,
+          externalId: p.data.externalId,
+          label: `${existing.code} \u2014 ${fgLabel}`,
+          bomCode: existing.code,
+          productLabel: fgLabel,
+          componentCount: p.data.lines.length,
+          action: "skip",
+          matchedBy: "external_id",
+          note: `dilewati: BoM sudah dipakai MO (${moCount} MO).`,
+          issues: []
+        });
+        continue;
+      }
+      willUpdate++;
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: p.data.externalId,
+        label: `${existing.code} \u2014 ${fgLabel}`,
+        bomCode: existing.code,
+        productLabel: fgLabel,
+        componentCount: p.data.lines.length,
+        action: "update",
+        matchedBy: "external_id",
+        note: `Cocok via external_id (ID #${existing.id}); ${p.data.lines.length} komponen akan diganti.`,
+        issues: []
+      });
+      continue;
+    }
+    const allocatedCode = allocateBomCode(fgProd.sku, usedCodesLower);
+    usedCodesLower.add(allocatedCode.toLowerCase());
+    const warnings = [];
+    const willBeDraft = activeProductIds.has(fgProd.id);
+    if (willBeDraft) {
+      warnings.push("Sudah ada BoM aktif untuk produk ini; BoM baru akan disimpan sebagai draft.");
+    } else {
+      activeProductIds.add(fgProd.id);
+    }
+    willInsert++;
+    previewRows.push({
+      rowNumber: p.rowNumber,
+      externalId: p.data.externalId,
+      label: `${allocatedCode} \u2014 ${fgLabel}`,
+      bomCode: allocatedCode,
+      productLabel: fgLabel,
+      componentCount: p.data.lines.length,
+      action: "insert",
+      matchedBy: null,
+      note: willBeDraft ? `Akan dibuat sebagai DRAFT (${p.data.lines.length} komponen, ${p.data.dosageForm} / ${p.data.bpomStatus})` : `Akan dibuat sebagai AKTIF (${p.data.lines.length} komponen, ${p.data.dosageForm} / ${p.data.bpomStatus})`,
+      warnings,
+      issues: []
+    });
+  }
+  return {
+    entityType: "boms",
+    batchCode,
+    ignoredColumns,
+    summary: {
+      total: rawBoms.length,
+      willInsert,
+      willUpdate,
+      willSkip,
+      failed,
+      skuFallbackCount: 0,
+      roundedCostCount: 0,
+      largeRoundingCount: 0
+    },
+    rows: previewRows,
+    issues: allIssues
+  };
+}
+async function commitBomsImportBatch(tx, ctx, rawBoms, options) {
+  assertBatchLength(rawBoms);
+  const batchCode = assertValidBatchCode(options.batchCode);
+  if (!batchCode) throw new Error("batchCode wajib diisi saat commit.");
+  const externalSource = buildBatchExternalSource("boms", batchCode);
+  const shareToAll = Boolean(options.shareToAllCompanies);
+  const rowOffset = Math.max(0, Math.floor(Number(options.rowOffset || 0)));
+  const [existingBatch] = await tx.select().from(importBatches).where(
+    (0, import_drizzle_orm22.and)(
+      (0, import_drizzle_orm22.eq)(importBatches.companyId, ctx.activeCompanyId),
+      (0, import_drizzle_orm22.eq)(importBatches.batchCode, batchCode)
+    )
+  ).limit(1);
+  if (existingBatch && existingBatch.status === "rolled_back") {
+    throw new Error(`Batch ${batchCode} sudah dibatalkan dan tidak dapat dipakai ulang.`);
+  }
+  let batchId = existingBatch?.id;
+  if (!batchId) {
+    const [createdBatch] = await tx.insert(importBatches).values({
+      companyId: ctx.activeCompanyId,
+      entityType: "boms",
+      batchCode,
+      externalSource,
+      fileName: options.fileName ? String(options.fileName).slice(0, 200) : null,
+      fileSha256: options.fileSha256 ? String(options.fileSha256).slice(0, 64) : null,
+      status: "committing",
+      shareToAllCompanies: shareToAll,
+      createdByUserId: ctx.actorUserId
+    }).returning({ id: importBatches.id });
+    batchId = createdBatch.id;
+  }
+  const seenExtIds = /* @__PURE__ */ new Set();
+  const validBoms = [];
+  const issues = [];
+  let failed = 0;
+  const lowerSkusToLookup = /* @__PURE__ */ new Set();
+  for (let i = 0; i < rawBoms.length; i++) {
+    const rawBom = rawBoms[i] || {};
+    const bomRowNum = Number.isFinite(rawBom.rowNumber) && rawBom.rowNumber > 0 ? Math.floor(rawBom.rowNumber) : rowOffset + i + 2;
+    const res = validateBomImportObject(
+      { ...rawBom, rowNumber: bomRowNum },
+      {
+        numberFormat: options.numberFormat || "en-US",
+        dosageForm: options.dosageForm,
+        bpomStatus: options.bpomStatus,
+        shareToAllCompanies: shareToAll
+      }
+    );
+    if (!res.ok || !res.data) {
+      failed++;
+      issues.push(...res.issues);
+      continue;
+    }
+    if (seenExtIds.has(res.data.externalId)) {
+      failed++;
+      issues.push({
+        row: bomRowNum,
+        externalId: res.data.externalId,
+        field: "id",
+        code: "DUPLICATE_IN_FILE",
+        message: `External ID BoM "${res.data.externalId}" duplikat di dalam batch.`
+      });
+      continue;
+    }
+    seenExtIds.add(res.data.externalId);
+    lowerSkusToLookup.add(res.data.productSku.toLowerCase());
+    for (const ln of res.data.lines) {
+      lowerSkusToLookup.add(ln.componentSku.toLowerCase());
+    }
+    validBoms.push(res.data);
+  }
+  const extIds = validBoms.map((b) => b.externalId);
+  const skuList = Array.from(lowerSkusToLookup);
+  const skuLookupScope = getProductSkuLookupScope(shareToAll);
+  const [existingBomRows, productRows, companyBomCodesRows] = await Promise.all([
+    extIds.length > 0 ? tx.select({
+      id: boms.id,
+      code: boms.code,
+      externalId: boms.externalId,
+      productId: boms.productId
+    }).from(boms).where(
+      (0, import_drizzle_orm22.and)(
+        (0, import_drizzle_orm22.inArray)(boms.externalId, extIds),
+        (0, import_drizzle_orm22.eq)(boms.companyId, ctx.activeCompanyId)
+      )
+    ) : Promise.resolve([]),
+    skuList.length > 0 ? tx.select({
+      id: products.id,
+      sku: products.sku,
+      name: products.name,
+      uom: products.uom,
+      isActive: products.isActive,
+      companyId: products.companyId,
+      isShared: products.isShared
+    }).from(products).where(
+      skuLookupScope === "all_companies" ? (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, skuList) : (0, import_drizzle_orm22.and)(
+        (0, import_drizzle_orm22.inArray)(import_drizzle_orm22.sql`lower(${products.sku})`, skuList),
+        (0, import_drizzle_orm22.or)((0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId), (0, import_drizzle_orm22.eq)(products.isShared, true))
+      )
+    ) : Promise.resolve([]),
+    tx.select({ code: boms.code }).from(boms).where((0, import_drizzle_orm22.eq)(boms.companyId, ctx.activeCompanyId))
+  ]);
+  const byExtId = new Map(existingBomRows.filter((r) => r.externalId).map((r) => [r.externalId, r]));
+  const matchedBomIds = existingBomRows.map((r) => r.id);
+  const bySku = /* @__PURE__ */ new Map();
+  for (const r of productRows) {
+    const k = r.sku.toLowerCase();
+    const list = bySku.get(k);
+    if (list) list.push(r);
+    else bySku.set(k, [r]);
+  }
+  const fgProductIds = Array.from(
+    new Set(
+      validBoms.map((b) => pickProductBySku(bySku, b.productSku, ctx.activeCompanyId)?.id).filter((id) => typeof id === "number")
+    )
+  );
+  const [moUsageRows, activeBomRows] = await Promise.all([
+    matchedBomIds.length > 0 ? tx.select({
+      bomId: manufacturingOrders.bomId,
+      cnt: import_drizzle_orm22.sql`count(*)::int`
+    }).from(manufacturingOrders).where((0, import_drizzle_orm22.inArray)(manufacturingOrders.bomId, matchedBomIds)).groupBy(manufacturingOrders.bomId) : Promise.resolve([]),
+    fgProductIds.length > 0 ? tx.select({ productId: boms.productId }).from(boms).where(
+      (0, import_drizzle_orm22.and)(
+        (0, import_drizzle_orm22.eq)(boms.companyId, ctx.activeCompanyId),
+        (0, import_drizzle_orm22.inArray)(boms.productId, fgProductIds),
+        (0, import_drizzle_orm22.or)((0, import_drizzle_orm22.eq)(boms.isActive, true), (0, import_drizzle_orm22.eq)(boms.versionStatus, "active"))
+      )
+    ) : Promise.resolve([])
+  ]);
+  const moCountByBomId = new Map(moUsageRows.map((r) => [r.bomId, Number(r.cnt || 0)]));
+  const activeProductIds = new Set(activeBomRows.map((r) => r.productId));
+  const usedCodesLower = new Set(companyBomCodesRows.map((r) => r.code.toLowerCase()));
+  let inserted = 0;
+  let updated = 0;
+  let skipped = 0;
+  const touchedIds = [];
+  const touchedExternalIds = [];
+  for (const bom of validBoms) {
+    const rowIssues = [];
+    const fgProd = pickProductBySku(bySku, bom.productSku, ctx.activeCompanyId);
+    if (!fgProd) {
+      rowIssues.push({
+        row: bom.rowNumber,
+        externalId: bom.externalId,
+        field: "product_tmpl_id",
+        code: "PRODUCT_NOT_FOUND",
+        message: `Produk jadi SKU "${bom.productSku}" tidak ditemukan di perusahaan aktif.`
+      });
+    } else if (!fgProd.isActive) {
+      rowIssues.push({
+        row: bom.rowNumber,
+        externalId: bom.externalId,
+        field: "product_tmpl_id",
+        code: "PRODUCT_INACTIVE",
+        message: `Produk jadi [${fgProd.sku}] ${fgProd.name} sudah diarsipkan/nonaktif.`
+      });
+    } else if (!normalizedUomMatchesProduct(bom.uom, fgProd.uom)) {
+      rowIssues.push({
+        row: bom.rowNumber,
+        externalId: bom.externalId,
+        field: "product_uom_id",
+        code: "UOM_MISMATCH",
+        message: `Satuan BoM "${bom.uom}" berbeda dengan satuan produk jadi [${fgProd.sku}] di ERP ("${fgProd.uom}").`
+      });
+    }
+    const resolvedLines = [];
+    for (const ln of bom.lines) {
+      const compProd = pickProductBySku(bySku, ln.componentSku, ctx.activeCompanyId);
+      if (!compProd) {
+        rowIssues.push({
+          row: ln.rowNumber,
+          externalId: bom.externalId,
+          field: "bom_line_ids/product_id",
+          code: "COMPONENT_NOT_FOUND",
+          message: `Komponen SKU "${ln.componentSku}" tidak ditemukan di perusahaan aktif.`
+        });
+      } else if (!compProd.isActive) {
+        rowIssues.push({
+          row: ln.rowNumber,
+          externalId: bom.externalId,
+          field: "bom_line_ids/product_id",
+          code: "PRODUCT_INACTIVE",
+          message: `Komponen [${compProd.sku}] ${compProd.name} sudah diarsipkan/nonaktif.`
+        });
+      } else if (!normalizedUomMatchesProduct(ln.uom, compProd.uom)) {
+        rowIssues.push({
+          row: ln.rowNumber,
+          externalId: bom.externalId,
+          field: "bom_line_ids/product_uom_id",
+          code: "UOM_MISMATCH",
+          message: `Satuan komponen [${compProd.sku}] "${ln.uom}" berbeda dengan satuan di ERP ("${compProd.uom}").`
+        });
+      } else {
+        resolvedLines.push({ componentId: compProd.id, qty: ln.qty });
+      }
+    }
+    if (rowIssues.length > 0 || !fgProd) {
+      failed++;
+      issues.push(...rowIssues);
+      continue;
+    }
+    const existing = byExtId.get(bom.externalId);
+    if (existing) {
+      const moCount = moCountByBomId.get(existing.id) || 0;
+      if (moCount > 0) {
+        skipped++;
+        issues.push({
+          row: bom.rowNumber,
+          externalId: bom.externalId,
+          field: "id",
+          code: "BOM_USED_BY_MO",
+          message: `dilewati: BoM sudah dipakai MO (${moCount} MO).`
+        });
+        continue;
+      }
+      await tx.update(boms).set({
+        productId: fgProd.id,
+        batchSize: bom.qty.toFixed(2),
+        dosageForm: bom.dosageForm,
+        bpomStatus: bom.bpomStatus,
+        bomType: bom.bomType,
+        consumption: "flexible",
+        maklonFeePerUnit: 0,
+        clientId: null,
+        isShared: bom.isShared
+      }).where((0, import_drizzle_orm22.and)((0, import_drizzle_orm22.eq)(boms.id, existing.id), (0, import_drizzle_orm22.eq)(boms.companyId, ctx.activeCompanyId)));
+      await tx.delete(bomLines).where((0, import_drizzle_orm22.eq)(bomLines.bomId, existing.id));
+      await tx.insert(bomLines).values(
+        resolvedLines.map((ln) => ({
+          userId: ctx.workspaceUserId,
+          companyId: ctx.activeCompanyId,
+          bomId: existing.id,
+          componentId: ln.componentId,
+          qtyPerBatch: ln.qty.toFixed(3),
+          allowancePct: "0",
+          supplySource: "factory_stock"
+        }))
+      );
+      touchedIds.push(existing.id);
+      touchedExternalIds.push(bom.externalId);
+      updated++;
+    } else {
+      const code = allocateBomCode(fgProd.sku, usedCodesLower);
+      usedCodesLower.add(code.toLowerCase());
+      const isDraft = activeProductIds.has(fgProd.id);
+      if (!isDraft) activeProductIds.add(fgProd.id);
+      const [insertedBom] = await tx.insert(boms).values({
+        userId: ctx.workspaceUserId,
+        companyId: ctx.activeCompanyId,
+        isShared: bom.isShared,
+        code,
+        version: "v1.0",
+        versionStatus: isDraft ? "draft" : "active",
+        isActive: !isDraft,
+        productId: fgProd.id,
+        clientId: null,
+        batchSize: bom.qty.toFixed(2),
+        dosageForm: bom.dosageForm,
+        bpomStatus: bom.bpomStatus,
+        bomType: bom.bomType,
+        consumption: "flexible",
+        maklonFeePerUnit: 0,
+        externalSource,
+        externalId: bom.externalId
+      }).returning({ id: boms.id });
+      await tx.insert(bomLines).values(
+        resolvedLines.map((ln) => ({
+          userId: ctx.workspaceUserId,
+          companyId: ctx.activeCompanyId,
+          bomId: insertedBom.id,
+          componentId: ln.componentId,
+          qtyPerBatch: ln.qty.toFixed(3),
+          allowancePct: "0",
+          supplySource: "factory_stock"
+        }))
+      );
+      touchedIds.push(insertedBom.id);
+      touchedExternalIds.push(bom.externalId);
+      inserted++;
+    }
+  }
+  const chunkStatus = failed > 0 && inserted + updated + skipped === 0 ? "failed" : failed > 0 ? "partial" : "completed";
+  const isLastChunk = options.totalChunks === void 0 || options.chunkIndex === void 0 || options.chunkIndex + 1 >= options.totalChunks;
+  const prevTotal = existingBatch?.totalRows || 0;
+  const prevInserted = existingBatch?.insertedCount || 0;
+  const prevUpdated = existingBatch?.updatedCount || 0;
+  const prevSkipped = existingBatch?.skippedCount || 0;
+  const prevFailed = existingBatch?.failedCount || 0;
+  const nextTotalFailed = prevFailed + failed;
+  const nextTotalOk = prevInserted + inserted + prevUpdated + updated + prevSkipped + skipped;
+  const batchStatus = !isLastChunk ? "committing" : nextTotalFailed > 0 && nextTotalOk === 0 ? "failed" : nextTotalFailed > 0 ? "partial" : "completed";
+  await tx.update(importBatches).set({
+    totalRows: prevTotal + rawBoms.length,
+    insertedCount: prevInserted + inserted,
+    updatedCount: prevUpdated + updated,
+    skippedCount: prevSkipped + skipped,
+    failedCount: nextTotalFailed,
+    status: batchStatus,
+    errorSummaryJson: issues.length > 0 ? JSON.stringify(issues.slice(0, 100)) : existingBatch?.errorSummaryJson || null,
+    committedAt: isLastChunk ? /* @__PURE__ */ new Date() : existingBatch?.committedAt || null,
+    updatedAt: /* @__PURE__ */ new Date()
+  }).where((0, import_drizzle_orm22.eq)(importBatches.id, batchId));
+  await writeAuditLog(tx, {
+    companyId: ctx.activeCompanyId,
+    userId: ctx.actorUserId,
+    action: "import_data_commit",
+    entityType: "bom",
+    entityId: batchId,
+    summary: `Impor batch BoM ${batchCode}: ${inserted} baru, ${updated} diperbarui, ${skipped} dilewati, ${failed} gagal`,
+    afterJson: JSON.stringify({
+      batchCode,
+      externalSource,
+      chunkIndex: options.chunkIndex ?? 0,
+      totalChunks: options.totalChunks ?? 1,
+      inserted,
+      updated,
+      skipped,
+      failed,
+      shareToAllCompanies: shareToAll,
+      dosageForm: options.dosageForm || null,
+      bpomStatus: options.bpomStatus || null,
+      touchedIds,
+      touchedExternalIds
+    })
+  });
+  return {
+    batchCode,
+    externalSource,
+    entityType: "boms",
+    status: chunkStatus,
+    total: rawBoms.length,
+    inserted,
+    updated,
+    skipped,
+    failed,
+    issues
+  };
+}
 async function listImportBatches(tx, companyId, entityType) {
   return tx.select().from(importBatches).where(
     (0, import_drizzle_orm22.and)((0, import_drizzle_orm22.eq)(importBatches.companyId, companyId), (0, import_drizzle_orm22.eq)(importBatches.entityType, entityType))
@@ -41296,6 +42402,16 @@ async function countProductReferences(tx, productIds) {
   ]);
   return checks.reduce((sum, r) => sum + Number(r[0]?.cnt || 0), 0);
 }
+async function countBomReferences(tx, bomIds) {
+  if (bomIds.length === 0) return 0;
+  const checks = await Promise.all([
+    tx.select({ cnt: import_drizzle_orm22.sql`count(*)::int` }).from(manufacturingOrders).where((0, import_drizzle_orm22.inArray)(manufacturingOrders.bomId, bomIds)),
+    tx.select({ cnt: import_drizzle_orm22.sql`count(*)::int` }).from(salesOrders).where((0, import_drizzle_orm22.inArray)(salesOrders.bomId, bomIds)),
+    tx.select({ cnt: import_drizzle_orm22.sql`count(*)::int` }).from(salesOrderLines).where((0, import_drizzle_orm22.inArray)(salesOrderLines.bomId, bomIds)),
+    tx.select({ cnt: import_drizzle_orm22.sql`count(*)::int` }).from(moUnbuilds).where((0, import_drizzle_orm22.inArray)(moUnbuilds.bomId, bomIds))
+  ]);
+  return checks.reduce((sum, r) => sum + Number(r[0]?.cnt || 0), 0);
+}
 async function rollbackImportBatch(tx, ctx, entityType, batchCode) {
   const safeCode = assertValidBatchCode(batchCode);
   if (!safeCode) throw new Error("batchCode tidak valid.");
@@ -41312,7 +42428,7 @@ async function rollbackImportBatch(tx, ctx, entityType, batchCode) {
   if (String(batch.status || "").toLowerCase() === "rolled_back") {
     return { batchCode: safeCode, deletedCount: 0 };
   }
-  const auditEntityType = entityType === "partners" ? "partner" : "product";
+  const auditEntityType = entityType === "partners" ? "partner" : entityType === "products" ? "product" : "bom";
   const allNewerActiveBatches = await tx.select().from(importBatches).where(
     (0, import_drizzle_orm22.and)(
       (0, import_drizzle_orm22.eq)(importBatches.companyId, ctx.activeCompanyId),
@@ -41331,10 +42447,15 @@ async function rollbackImportBatch(tx, ctx, entityType, batchCode) {
       (0, import_drizzle_orm22.eq)(partners.companyId, ctx.activeCompanyId),
       (0, import_drizzle_orm22.eq)(partners.externalSource, batch.externalSource)
     )
-  ) : await tx.select({ id: products.id, externalId: products.externalId }).from(products).where(
+  ) : entityType === "products" ? await tx.select({ id: products.id, externalId: products.externalId }).from(products).where(
     (0, import_drizzle_orm22.and)(
       (0, import_drizzle_orm22.eq)(products.companyId, ctx.activeCompanyId),
       (0, import_drizzle_orm22.eq)(products.externalSource, batch.externalSource)
+    )
+  ) : await tx.select({ id: boms.id, externalId: boms.externalId }).from(boms).where(
+    (0, import_drizzle_orm22.and)(
+      (0, import_drizzle_orm22.eq)(boms.companyId, ctx.activeCompanyId),
+      (0, import_drizzle_orm22.eq)(boms.externalSource, batch.externalSource)
     )
   );
   const createdIds = targetRows.map((r) => r.id);
@@ -41427,7 +42548,7 @@ async function rollbackImportBatch(tx, ctx, entityType, batchCode) {
       );
       deletedCount = createdIds.length;
     }
-  } else {
+  } else if (entityType === "products") {
     const refCount = await countProductReferences(tx, createdIds);
     if (refCount > 0) {
       throw new Error(
@@ -41443,6 +42564,23 @@ async function rollbackImportBatch(tx, ctx, entityType, batchCode) {
       );
       deletedCount = createdIds.length;
     }
+  } else {
+    const refCount = await countBomReferences(tx, createdIds);
+    if (refCount > 0) {
+      throw new Error(
+        `Rollback ditolak: ${refCount} dokumen (MO/SO/Unbuild) masih mereferensikan BoM dari batch ${safeCode}.`
+      );
+    }
+    if (createdIds.length > 0) {
+      await tx.delete(bomLines).where((0, import_drizzle_orm22.inArray)(bomLines.bomId, createdIds));
+      await tx.delete(boms).where(
+        (0, import_drizzle_orm22.and)(
+          (0, import_drizzle_orm22.eq)(boms.companyId, ctx.activeCompanyId),
+          (0, import_drizzle_orm22.eq)(boms.externalSource, batch.externalSource)
+        )
+      );
+      deletedCount = createdIds.length;
+    }
   }
   await tx.update(importBatches).set({
     status: "rolled_back",
@@ -41454,7 +42592,7 @@ async function rollbackImportBatch(tx, ctx, entityType, batchCode) {
     companyId: ctx.activeCompanyId,
     userId: ctx.actorUserId,
     action: "import_data_rollback",
-    entityType: entityType === "partners" ? "partner" : "product",
+    entityType: auditEntityType,
     entityId: batch.id,
     summary: `Rollback batch impor ${safeCode} (${entityType}): ${deletedCount} baris dihapus`,
     afterJson: JSON.stringify({
@@ -41510,12 +42648,15 @@ async function parseXlsxBufferServer(buffer) {
   const headerRow = sheet.getRow(1);
   const headers = [];
   const colIndices = [];
+  const seenNormalizedHeaders = /* @__PURE__ */ new Set();
   headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
     const h = extractExcelCellValue(cell.value);
-    if (h) {
-      headers.push(h);
-      colIndices.push(colNumber);
-    }
+    if (!h) return;
+    const norm = normalizeHeaderKey(h);
+    if (!norm || seenNormalizedHeaders.has(norm)) return;
+    seenNormalizedHeaders.add(norm);
+    headers.push(h);
+    colIndices.push(colNumber);
   });
   if (headers.length === 0) {
     return { headers: [], rows: [] };
@@ -41545,6 +42686,7 @@ async function parseXlsxBufferServer(buffer) {
 function parseEntityParam(raw) {
   if (raw === "partners" || raw === "partner") return "partners";
   if (raw === "products" || raw === "product") return "products";
+  if (raw === "boms" || raw === "bom") return "boms";
   return null;
 }
 function getActorContext(req) {
@@ -41612,6 +42754,21 @@ function createImportRouter() {
             error: `Jumlah baris melebihi batas maksimal ${IMPORT_MAX_TOTAL_ROWS.toLocaleString("id-ID")} baris.`
           });
         }
+        if (entity === "boms") {
+          const groupedBoms = groupRawBomRows(parsed.rows);
+          if (groupedBoms.length === 0) {
+            return res.status(400).json({ error: "Tidak ada data BoM yang ditemukan dalam berkas." });
+          }
+          return res.json({
+            entityType: entity,
+            fileName: fileName.slice(0, 200),
+            fileSha256,
+            headers: parsed.headers,
+            totalRows: groupedBoms.length,
+            rawRowCount: parsed.rows.length,
+            rows: groupedBoms
+          });
+        }
         return res.json({
           entityType: entity,
           fileName: fileName.slice(0, 200),
@@ -41647,13 +42804,21 @@ function createImportRouter() {
           rowOffset: options.rowOffset,
           shareToAllCompanies: Boolean(options.shareToAllCompanies),
           headers
-        }) : await previewProductsImport(db, ctx, rows, {
+        }) : entity === "products" ? await previewProductsImport(db, ctx, rows, {
           batchCode: options.batchCode,
           rowOffset: options.rowOffset,
           numberFormat,
           shareToAllCompanies: Boolean(options.shareToAllCompanies),
           allowSkuFallback: Boolean(options.allowSkuFallback),
           roundUnitCost: Boolean(options.roundUnitCost),
+          headers
+        }) : await previewBomsImport(db, ctx, rows, {
+          batchCode: options.batchCode,
+          rowOffset: options.rowOffset,
+          numberFormat,
+          shareToAllCompanies: Boolean(options.shareToAllCompanies),
+          dosageForm: options.dosageForm ? String(options.dosageForm) : void 0,
+          bpomStatus: options.bpomStatus ? String(options.bpomStatus) : void 0,
           headers
         });
         return res.json(result);
@@ -41686,7 +42851,7 @@ function createImportRouter() {
           shareToAllCompanies: Boolean(options.shareToAllCompanies),
           chunkIndex: options.chunkIndex,
           totalChunks: options.totalChunks
-        }) : await commitProductsImportBatch(db, ctx, rows, {
+        }) : entity === "products" ? await commitProductsImportBatch(db, ctx, rows, {
           batchCode: String(options.batchCode || ""),
           fileName: options.fileName,
           fileSha256: options.fileSha256,
@@ -41696,6 +42861,17 @@ function createImportRouter() {
           allowSkuFallback: Boolean(options.allowSkuFallback),
           confirmSkuFallback: Boolean(options.confirmSkuFallback),
           roundUnitCost: Boolean(options.roundUnitCost),
+          chunkIndex: options.chunkIndex,
+          totalChunks: options.totalChunks
+        }) : await commitBomsImportBatch(db, ctx, rows, {
+          batchCode: String(options.batchCode || ""),
+          fileName: options.fileName,
+          fileSha256: options.fileSha256,
+          rowOffset: options.rowOffset,
+          numberFormat,
+          shareToAllCompanies: Boolean(options.shareToAllCompanies),
+          dosageForm: options.dosageForm ? String(options.dosageForm) : void 0,
+          bpomStatus: options.bpomStatus ? String(options.bpomStatus) : void 0,
           chunkIndex: options.chunkIndex,
           totalChunks: options.totalChunks
         });

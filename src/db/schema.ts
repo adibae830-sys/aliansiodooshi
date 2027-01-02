@@ -391,6 +391,8 @@ export const boms = pgTable('boms', {
   consumption: text('consumption').notNull().default('flexible'), // 'flexible' | 'warning' | 'strict'
   maklonFeePerUnit: integer('maklon_fee_per_unit').notNull().default(0),
   notes: text('notes'),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 

@@ -586,6 +586,25 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     // Ignore if information_schema check isn't readable
   }
 
+  let hasMissingBomsExternalId = false;
+  try {
+    const bomExtRes = await pool.query<{ cnt: number; has_idx: boolean }>(
+      `SELECT
+         (
+           SELECT COUNT(*)::int
+           FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND table_name = 'boms'
+             AND column_name IN ('external_source', 'external_id')
+         ) AS cnt,
+         (to_regclass('public.idx_boms_external_uq') IS NOT NULL) AS has_idx`
+    );
+    const row = bomExtRes.rows[0];
+    hasMissingBomsExternalId = Number(row?.cnt || 0) < 2 || !row?.has_idx;
+  } catch {
+    // Ignore if information_schema check isn't readable
+  }
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -611,7 +630,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingLookupIndexes &&
     !hasMissingDecimalTaxRate &&
     !hasMissingImportInfra &&
-    !hasMissingProductsIsActive
+    !hasMissingProductsIsActive &&
+    !hasMissingBomsExternalId
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -894,6 +914,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlProductsIsActive);
     }
+    if (hasMissingBomsExternalId) {
+      const sqlBomsExternalId = await readMigrationSqlFile('034_boms_external_id.sql');
+      if (!sqlBomsExternalId) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 034_boms_external_id.sql belum diterapkan di database. Jalankan src/db/migrations/034_boms_external_id.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlBomsExternalId);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -947,7 +978,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                                                     ? 'Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda.'
                                                     : hasMissingProductsIsActive
                                                       ? 'Migrasi Arsip Produk (033) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda.'
-                                                      : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
+                                                      : hasMissingBomsExternalId
+                                                        ? 'Migrasi External ID BoM (034) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/034_boms_external_id.sql pada SQL Editor Supabase Anda.'
+                                                        : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -1677,6 +1710,7 @@ async function runFastSchemaProbe(): Promise<{
     expense_reports_ready: boolean;
     repair_ready: boolean;
     products_archive_ready: boolean;
+    boms_external_id_ready: boolean;
   }>(
     `SELECT
        (
@@ -1812,7 +1846,24 @@ async function runFastSchemaProbe(): Promise<{
            WHERE n.nspname = 'public' AND c.relname = 'products'
              AND a.attname = 'is_active' AND a.attnum > 0 AND NOT a.attisdropped
          )
-       ) AS products_archive_ready`,
+       ) AS products_archive_ready,
+       (
+         to_regclass('public.idx_boms_external_uq') IS NOT NULL AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'boms'
+             AND a.attname = 'external_source' AND a.attnum > 0 AND NOT a.attisdropped
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'boms'
+             AND a.attname = 'external_id' AND a.attnum > 0 AND NOT a.attisdropped
+         )
+       ) AS boms_external_id_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -1824,7 +1875,8 @@ async function runFastSchemaProbe(): Promise<{
       Boolean(row?.expense_attachments_private_ready) &&
       Boolean(row?.expense_reports_ready) &&
       Boolean(row?.repair_ready) &&
-      Boolean(row?.products_archive_ready),
+      Boolean(row?.products_archive_ready) &&
+      Boolean(row?.boms_external_id_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready),

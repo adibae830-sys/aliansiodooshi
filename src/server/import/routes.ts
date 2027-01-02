@@ -20,12 +20,15 @@ import {
   ImportEntityType,
   ImportNumberFormat,
   buildCsvTemplateString,
+  groupRawBomRows,
   parseCsvText,
 } from './normalize';
 import {
+  commitBomsImportBatch,
   commitPartnersImportBatch,
   commitProductsImportBatch,
   listImportBatches,
+  previewBomsImport,
   previewPartnersImport,
   previewProductsImport,
   rollbackImportBatch,
@@ -35,6 +38,7 @@ import { parseXlsxBufferServer } from './xlsxParser';
 function parseEntityParam(raw: string): ImportEntityType | null {
   if (raw === 'partners' || raw === 'partner') return 'partners';
   if (raw === 'products' || raw === 'product') return 'products';
+  if (raw === 'boms' || raw === 'bom') return 'boms';
   return null;
 }
 
@@ -114,6 +118,22 @@ export function createImportRouter(): Router {
           });
         }
 
+        if (entity === 'boms') {
+          const groupedBoms = groupRawBomRows(parsed.rows);
+          if (groupedBoms.length === 0) {
+            return res.status(400).json({ error: 'Tidak ada data BoM yang ditemukan dalam berkas.' });
+          }
+          return res.json({
+            entityType: entity,
+            fileName: fileName.slice(0, 200),
+            fileSha256,
+            headers: parsed.headers,
+            totalRows: groupedBoms.length,
+            rawRowCount: parsed.rows.length,
+            rows: groupedBoms,
+          });
+        }
+
         return res.json({
           entityType: entity,
           fileName: fileName.slice(0, 200),
@@ -158,15 +178,25 @@ export function createImportRouter(): Router {
                 shareToAllCompanies: Boolean(options.shareToAllCompanies),
                 headers,
               })
-            : await previewProductsImport(db, ctx, rows, {
-                batchCode: options.batchCode,
-                rowOffset: options.rowOffset,
-                numberFormat,
-                shareToAllCompanies: Boolean(options.shareToAllCompanies),
-                allowSkuFallback: Boolean(options.allowSkuFallback),
-                roundUnitCost: Boolean(options.roundUnitCost),
-                headers,
-              });
+            : entity === 'products'
+              ? await previewProductsImport(db, ctx, rows, {
+                  batchCode: options.batchCode,
+                  rowOffset: options.rowOffset,
+                  numberFormat,
+                  shareToAllCompanies: Boolean(options.shareToAllCompanies),
+                  allowSkuFallback: Boolean(options.allowSkuFallback),
+                  roundUnitCost: Boolean(options.roundUnitCost),
+                  headers,
+                })
+              : await previewBomsImport(db, ctx, rows, {
+                  batchCode: options.batchCode,
+                  rowOffset: options.rowOffset,
+                  numberFormat,
+                  shareToAllCompanies: Boolean(options.shareToAllCompanies),
+                  dosageForm: options.dosageForm ? String(options.dosageForm) : undefined,
+                  bpomStatus: options.bpomStatus ? String(options.bpomStatus) : undefined,
+                  headers,
+                });
 
         return res.json(result);
       } catch (err: unknown) {
@@ -205,19 +235,32 @@ export function createImportRouter(): Router {
                 chunkIndex: options.chunkIndex,
                 totalChunks: options.totalChunks,
               })
-            : await commitProductsImportBatch(db, ctx, rows, {
-                batchCode: String(options.batchCode || ''),
-                fileName: options.fileName,
-                fileSha256: options.fileSha256,
-                rowOffset: options.rowOffset,
-                numberFormat,
-                shareToAllCompanies: Boolean(options.shareToAllCompanies),
-                allowSkuFallback: Boolean(options.allowSkuFallback),
-                confirmSkuFallback: Boolean(options.confirmSkuFallback),
-                roundUnitCost: Boolean(options.roundUnitCost),
-                chunkIndex: options.chunkIndex,
-                totalChunks: options.totalChunks,
-              });
+            : entity === 'products'
+              ? await commitProductsImportBatch(db, ctx, rows, {
+                  batchCode: String(options.batchCode || ''),
+                  fileName: options.fileName,
+                  fileSha256: options.fileSha256,
+                  rowOffset: options.rowOffset,
+                  numberFormat,
+                  shareToAllCompanies: Boolean(options.shareToAllCompanies),
+                  allowSkuFallback: Boolean(options.allowSkuFallback),
+                  confirmSkuFallback: Boolean(options.confirmSkuFallback),
+                  roundUnitCost: Boolean(options.roundUnitCost),
+                  chunkIndex: options.chunkIndex,
+                  totalChunks: options.totalChunks,
+                })
+              : await commitBomsImportBatch(db, ctx, rows, {
+                  batchCode: String(options.batchCode || ''),
+                  fileName: options.fileName,
+                  fileSha256: options.fileSha256,
+                  rowOffset: options.rowOffset,
+                  numberFormat,
+                  shareToAllCompanies: Boolean(options.shareToAllCompanies),
+                  dosageForm: options.dosageForm ? String(options.dosageForm) : undefined,
+                  bpomStatus: options.bpomStatus ? String(options.bpomStatus) : undefined,
+                  chunkIndex: options.chunkIndex,
+                  totalChunks: options.totalChunks,
+                });
 
         return res.json(result);
       } catch (err: unknown) {

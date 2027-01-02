@@ -6,7 +6,7 @@
   ],
   "functions": {
     "api/index.ts": {
-      "includeFiles": "node_modules/pdfkit/**"
+      "includeFiles": "{node_modules/pdfkit/**,src/db/migrations/**}"
     }
   },
   "headers": [

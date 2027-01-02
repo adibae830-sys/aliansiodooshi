@@ -4030,6 +4030,16 @@ export default function App() {
                   { tables: REFRESH_SETS.bom }
                 )
               }
+              canImportData={
+                workspace.activeCompany?.role === 'admin' ||
+                workspace.user?.role === 'admin' ||
+                Boolean(workspace.activeCompany?.allowedActions?.settings?.includes('import_data'))
+              }
+              getToken={getToken}
+              onImportComplete={() => {
+                refreshAfterMutation({ tables: REFRESH_SETS.bom });
+              }}
+              onToast={showToast}
             />
           )}
 

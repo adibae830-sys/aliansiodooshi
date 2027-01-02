@@ -17,6 +17,7 @@ import {
   Table2,
   Trash2,
   TrendingUp,
+  Upload,
   Calendar as CalendarIcon,
 } from 'lucide-react';
 import { Bom, ErpWorkspace, ManufacturingOrder, Product, Workcenter } from '../../types/erp';
@@ -52,6 +53,7 @@ import {
 import { useRowSelection } from '../../lib/useRowSelection';
 import { SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
+import { OdooImportDialog } from './OdooImportDialog';
 import {
   getOdooListRowPad,
   ODOO_LIST_GROUP_ROW_CLASS,
@@ -327,6 +329,10 @@ interface OdooManufacturingViewProps {
     ratioMultiplier?: number;
     reason?: string;
   }) => Promise<void>;
+  canImportData?: boolean;
+  getToken?: () => Promise<string | null>;
+  onImportComplete?: () => void;
+  onToast?: (type: 'ok' | 'err', text: string) => void;
 }
 
 const MO_STAGES = [
@@ -436,6 +442,10 @@ export function OdooManufacturingView({
   onResupplySubcontractPo,
   onReceiveSubcontractPo,
   onBulkReplaceBomComponent,
+  canImportData = false,
+  getToken,
+  onImportComplete,
+  onToast,
 }: OdooManufacturingViewProps) {
   const { t, language } = useI18n();
   const [viewMode, setViewMode] = useState<
@@ -461,6 +471,7 @@ export function OdooManufacturingView({
 
   // List table UX state (stars, pagination, column settings, options menu, create modal)
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showBomImportDialog, setShowBomImportDialog] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const moHeaderCheckboxRef = useRef<HTMLInputElement | null>(null);
   const [starredMoIds, setStarredMoIds] = useState<Record<number, boolean>>(() => {
@@ -2178,22 +2189,34 @@ export function OdooManufacturingView({
           <>
             {viewMode === 'list' && (
               <div className="space-y-3">
-                {!isTradingCompany && onBulkReplaceBomComponent && (
+                {!isTradingCompany && (onBulkReplaceBomComponent || (canImportData && getToken)) && (
                   <div className="flex flex-wrap items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBulkFromId(data.products[0]?.id || 0);
-                        setBulkToId(data.products[1]?.id || data.products[0]?.id || 0);
-                        setBulkRatio('1');
-                        setBulkReason('');
-                        setBulkBomIds([]);
-                        setBulkOpen((v) => !v);
-                      }}
-                      className="px-3.5 py-1.5 text-xs font-semibold border border-[#017E84] text-[#017E84] bg-white hover:bg-[#017E84]/5 rounded"
-                    >
-                      {bulkOpen ? t('manufacturing.view.bulkReplaceClose') : t('manufacturing.view.bulkReplaceOpen')}
-                    </button>
+                    {canImportData && getToken && (
+                      <button
+                        type="button"
+                        onClick={() => setShowBomImportDialog(true)}
+                        className="px-3.5 py-1.5 text-xs font-semibold border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        {t('manufacturing.bom.importBtn')}
+                      </button>
+                    )}
+                    {onBulkReplaceBomComponent && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkFromId(data.products[0]?.id || 0);
+                          setBulkToId(data.products[1]?.id || data.products[0]?.id || 0);
+                          setBulkRatio('1');
+                          setBulkReason('');
+                          setBulkBomIds([]);
+                          setBulkOpen((v) => !v);
+                        }}
+                        className="px-3.5 py-1.5 text-xs font-semibold border border-[#017E84] text-[#017E84] bg-white hover:bg-[#017E84]/5 rounded"
+                      >
+                        {bulkOpen ? t('manufacturing.view.bulkReplaceClose') : t('manufacturing.view.bulkReplaceOpen')}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -3892,6 +3915,21 @@ export function OdooManufacturingView({
             onUpdateWorkcenter={onUpdateWorkcenter}
             onSwitchSubMenu={onChangeSubMenu}
             onJumpToApp={onJumpToApp}
+          />
+        )}
+        {canImportData && getToken && (
+          <OdooImportDialog
+            isOpen={showBomImportDialog}
+            entity="bom"
+            entityLabel={t('import.bom.entityLabel')}
+            activeCompanyCode={data.activeCompany?.code || 'SHI'}
+            accentColor="#017E84"
+            getToken={getToken}
+            onClose={() => setShowBomImportDialog(false)}
+            onImportComplete={() => {
+              onImportComplete?.();
+            }}
+            onToast={onToast}
           />
         )}
       </>

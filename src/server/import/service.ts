@@ -27,6 +27,7 @@ import {
   invoices,
   journalItems,
   manufacturingOrders,
+  moUnbuilds,
   partners,
   payments,
   products,
@@ -44,14 +45,20 @@ import {
   ImportEntityType,
   ImportNumberFormat,
   ImportRowIssue,
+  NormalizedBomImportRow,
   NormalizedPartnerImportRow,
   NormalizedProductImportRow,
   ProductSkuCandidate,
+  RawGroupedBomInput,
   RollbackBatchCandidate,
+  allocateBomCode,
   evaluateProductSkuConflict,
   findBlockingNewerBatch,
   findIgnoredImportHeaders,
   getProductSkuLookupScope,
+  normalizeImportUom,
+  normalizedUomMatchesProduct,
+  validateBomImportObject,
   validatePartnerImportRow,
   validateProductImportRow,
 } from './normalize';
@@ -69,6 +76,9 @@ export interface ImportPreviewRow {
   rowNumber: number;
   externalId: string;
   label: string;
+  bomCode?: string;
+  productLabel?: string;
+  componentCount?: number;
   action: 'insert' | 'update' | 'skip' | 'error';
   matchedBy?: 'external_id' | 'sku_fallback' | null;
   note?: string;
@@ -132,7 +142,7 @@ export interface ImportCommitResult {
 export function generateImportBatchCode(entity: ImportEntityType): string {
   const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
   const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
-  const prefix = entity === 'partners' ? 'PRT' : 'PRD';
+  const prefix = entity === 'partners' ? 'PRT' : entity === 'products' ? 'PRD' : 'BOM';
   return `${prefix}-${stamp}-${rand}`;
 }
 
@@ -1287,6 +1297,857 @@ export async function commitProductsImportBatch(
 }
 
 // ============================================================================
+// BoM IMPORT (PREVIEW & COMMIT — Step 3)
+// - One grouped BoM object per entry (chunking never splits a BoM).
+// - Product references extracted strictly from leading [SKU] brackets.
+// - Never calls createBom (which archives other BoMs).
+// - Idempotent via external_id; skips update if already used by MO.
+// ============================================================================
+type BomProductLookupRow = {
+  id: number;
+  sku: string;
+  name: string;
+  uom: string;
+  isActive: boolean;
+  companyId: number | null;
+  isShared: boolean;
+};
+
+function pickProductBySku(
+  bySku: Map<string, BomProductLookupRow[]>,
+  sku: string,
+  activeCompanyId: number
+): BomProductLookupRow | null {
+  const list = bySku.get(sku.toLowerCase());
+  if (!list || list.length === 0) return null;
+  return list.find((p) => p.companyId === activeCompanyId) || list.find((p) => p.isShared || p.companyId === null) || list[0];
+}
+
+export async function previewBomsImport(
+  tx: DbTx,
+  ctx: ImportActorContext,
+  rawBoms: RawGroupedBomInput[],
+  options?: {
+    batchCode?: string;
+    rowOffset?: number;
+    numberFormat?: ImportNumberFormat;
+    shareToAllCompanies?: boolean;
+    dosageForm?: string;
+    bpomStatus?: string;
+    headers?: string[];
+  }
+): Promise<ImportPreviewResult> {
+  assertBatchLength(rawBoms);
+  const batchCode = assertValidBatchCode(options?.batchCode) || generateImportBatchCode('boms');
+  const shareToAll = Boolean(options?.shareToAllCompanies);
+  const rowOffset = Math.max(0, Math.floor(Number(options?.rowOffset || 0)));
+  const ignoredColumns = options?.headers ? findIgnoredImportHeaders('boms', options.headers) : [];
+
+  const parsed: Array<{
+    rowNumber: number;
+    rawExtId: string;
+    rawProductRef: string;
+    rawComponentCount: number;
+    ok: boolean;
+    data?: NormalizedBomImportRow;
+    issues: ImportRowIssue[];
+  }> = [];
+
+  const seenExtIds = new Set<string>();
+  const extIdsToLookup: string[] = [];
+  const lowerSkusToLookup = new Set<string>();
+
+  for (let i = 0; i < rawBoms.length; i++) {
+    const rawBom = rawBoms[i] || ({} as RawGroupedBomInput);
+    const fallbackRowNum = rowOffset + i + 2;
+    const bomRowNum = Number.isFinite(rawBom.rowNumber) && rawBom.rowNumber > 0 ? Math.floor(rawBom.rowNumber) : fallbackRowNum;
+    const res = validateBomImportObject(
+      { ...rawBom, rowNumber: bomRowNum },
+      {
+        numberFormat: options?.numberFormat || 'en-US',
+        dosageForm: options?.dosageForm,
+        bpomStatus: options?.bpomStatus,
+        shareToAllCompanies: shareToAll,
+      }
+    );
+    const rawExtId = res.data?.externalId || String(rawBom.externalId || '').trim();
+    const rawProductRef = String(rawBom.productRef || '-').trim() || '-';
+    const rawComponentCount = Array.isArray(rawBom.lines) ? rawBom.lines.length : 0;
+
+    if (res.ok && res.data) {
+      if (seenExtIds.has(res.data.externalId)) {
+        parsed.push({
+          rowNumber: bomRowNum,
+          rawExtId: res.data.externalId,
+          rawProductRef,
+          rawComponentCount,
+          ok: false,
+          issues: [
+            {
+              row: bomRowNum,
+              externalId: res.data.externalId,
+              field: 'id',
+              code: 'DUPLICATE_IN_FILE',
+              message: `External ID BoM "${res.data.externalId}" duplikat di dalam batch.`,
+            },
+          ],
+        });
+        continue;
+      }
+      seenExtIds.add(res.data.externalId);
+      extIdsToLookup.push(res.data.externalId);
+      lowerSkusToLookup.add(res.data.productSku.toLowerCase());
+      for (const ln of res.data.lines) {
+        lowerSkusToLookup.add(ln.componentSku.toLowerCase());
+      }
+    }
+
+    parsed.push({
+      rowNumber: bomRowNum,
+      rawExtId,
+      rawProductRef,
+      rawComponentCount,
+      ok: res.ok,
+      data: res.data,
+      issues: res.issues,
+    });
+  }
+
+  const skuLookupScope = getProductSkuLookupScope(shareToAll);
+  const skuList = Array.from(lowerSkusToLookup);
+
+  const [existingBomRows, productRows, companyBomCodesRows] = await Promise.all([
+    extIdsToLookup.length > 0
+      ? tx
+          .select({
+            id: boms.id,
+            code: boms.code,
+            externalId: boms.externalId,
+            productId: boms.productId,
+            isActive: boms.isActive,
+            versionStatus: boms.versionStatus,
+          })
+          .from(boms)
+          .where(
+            and(
+              inArray(boms.externalId, extIdsToLookup),
+              eq(boms.companyId, ctx.activeCompanyId)
+            )
+          )
+      : Promise.resolve([]),
+    skuList.length > 0
+      ? tx
+          .select({
+            id: products.id,
+            sku: products.sku,
+            name: products.name,
+            uom: products.uom,
+            isActive: products.isActive,
+            companyId: products.companyId,
+            isShared: products.isShared,
+          })
+          .from(products)
+          .where(
+            skuLookupScope === 'all_companies'
+              ? inArray(sql`lower(${products.sku})`, skuList)
+              : and(
+                  inArray(sql`lower(${products.sku})`, skuList),
+                  or(eq(products.companyId, ctx.activeCompanyId), eq(products.isShared, true))
+                )
+          )
+      : Promise.resolve([]),
+    tx
+      .select({ code: boms.code })
+      .from(boms)
+      .where(eq(boms.companyId, ctx.activeCompanyId)),
+  ]);
+
+  const byExtId = new Map(existingBomRows.filter((r) => r.externalId).map((r) => [r.externalId!, r]));
+  const matchedBomIds = existingBomRows.map((r) => r.id);
+
+  const bySku = new Map<string, BomProductLookupRow[]>();
+  for (const r of productRows) {
+    const k = r.sku.toLowerCase();
+    const list = bySku.get(k);
+    if (list) list.push(r);
+    else bySku.set(k, [r]);
+  }
+
+  const fgProductIds = Array.from(
+    new Set(
+      parsed
+        .filter((p) => p.ok && p.data)
+        .map((p) => pickProductBySku(bySku, p.data!.productSku, ctx.activeCompanyId)?.id)
+        .filter((id): id is number => typeof id === 'number')
+    )
+  );
+
+  const [moUsageRows, activeBomRows] = await Promise.all([
+    matchedBomIds.length > 0
+      ? tx
+          .select({
+            bomId: manufacturingOrders.bomId,
+            cnt: sql<number>`count(*)::int`,
+          })
+          .from(manufacturingOrders)
+          .where(inArray(manufacturingOrders.bomId, matchedBomIds))
+          .groupBy(manufacturingOrders.bomId)
+      : Promise.resolve([]),
+    fgProductIds.length > 0
+      ? tx
+          .select({
+            id: boms.id,
+            productId: boms.productId,
+            isActive: boms.isActive,
+            versionStatus: boms.versionStatus,
+          })
+          .from(boms)
+          .where(
+            and(
+              eq(boms.companyId, ctx.activeCompanyId),
+              inArray(boms.productId, fgProductIds),
+              or(eq(boms.isActive, true), eq(boms.versionStatus, 'active'))
+            )
+          )
+      : Promise.resolve([]),
+  ]);
+
+  const moCountByBomId = new Map(moUsageRows.map((r) => [r.bomId, Number(r.cnt || 0)]));
+  const activeProductIds = new Set(activeBomRows.map((r) => r.productId));
+  const usedCodesLower = new Set(companyBomCodesRows.map((r) => r.code.toLowerCase()));
+
+  const previewRows: ImportPreviewRow[] = [];
+  const allIssues: ImportRowIssue[] = [];
+  let willInsert = 0;
+  let willUpdate = 0;
+  let willSkip = 0;
+  let failed = 0;
+
+  for (const p of parsed) {
+    if (!p.ok || !p.data) {
+      failed++;
+      allIssues.push(...p.issues);
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: p.rawExtId || '-',
+        label: p.rawProductRef,
+        bomCode: '-',
+        productLabel: p.rawProductRef,
+        componentCount: p.rawComponentCount,
+        action: 'error',
+        matchedBy: null,
+        issues: p.issues,
+      });
+      continue;
+    }
+
+    const rowIssues: ImportRowIssue[] = [];
+    const fgProd = pickProductBySku(bySku, p.data.productSku, ctx.activeCompanyId);
+    if (!fgProd) {
+      rowIssues.push({
+        row: p.rowNumber,
+        externalId: p.data.externalId,
+        field: 'product_tmpl_id',
+        code: 'PRODUCT_NOT_FOUND',
+        message: `Produk jadi SKU "${p.data.productSku}" tidak ditemukan di perusahaan aktif.`,
+      });
+    } else if (!fgProd.isActive) {
+      rowIssues.push({
+        row: p.rowNumber,
+        externalId: p.data.externalId,
+        field: 'product_tmpl_id',
+        code: 'PRODUCT_INACTIVE',
+        message: `Produk jadi [${fgProd.sku}] ${fgProd.name} sudah diarsipkan/nonaktif.`,
+      });
+    } else if (!normalizedUomMatchesProduct(p.data.uom, fgProd.uom)) {
+      rowIssues.push({
+        row: p.rowNumber,
+        externalId: p.data.externalId,
+        field: 'product_uom_id',
+        code: 'UOM_MISMATCH',
+        message: `Satuan BoM "${p.data.uom}" berbeda dengan satuan produk jadi [${fgProd.sku}] di ERP ("${fgProd.uom}"). Konversi satuan otomatis tidak didukung.`,
+      });
+    }
+
+    for (const line of p.data.lines) {
+      const compProd = pickProductBySku(bySku, line.componentSku, ctx.activeCompanyId);
+      if (!compProd) {
+        rowIssues.push({
+          row: line.rowNumber,
+          externalId: p.data.externalId,
+          field: 'bom_line_ids/product_id',
+          code: 'COMPONENT_NOT_FOUND',
+          message: `Komponen SKU "${line.componentSku}" tidak ditemukan di perusahaan aktif.`,
+        });
+      } else if (!compProd.isActive) {
+        rowIssues.push({
+          row: line.rowNumber,
+          externalId: p.data.externalId,
+          field: 'bom_line_ids/product_id',
+          code: 'PRODUCT_INACTIVE',
+          message: `Komponen [${compProd.sku}] ${compProd.name} sudah diarsipkan/nonaktif.`,
+        });
+      } else if (!normalizedUomMatchesProduct(line.uom, compProd.uom)) {
+        rowIssues.push({
+          row: line.rowNumber,
+          externalId: p.data.externalId,
+          field: 'bom_line_ids/product_uom_id',
+          code: 'UOM_MISMATCH',
+          message: `Satuan komponen [${compProd.sku}] "${line.uom}" berbeda dengan satuan di ERP ("${compProd.uom}"). Konversi satuan otomatis tidak didukung.`,
+        });
+      }
+    }
+
+    const fgLabel = fgProd ? `[${fgProd.sku}] ${fgProd.name}` : p.data.productRef;
+
+    if (rowIssues.length > 0 || !fgProd) {
+      failed++;
+      allIssues.push(...rowIssues);
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: p.data.externalId,
+        label: fgLabel,
+        bomCode: '-',
+        productLabel: fgLabel,
+        componentCount: p.data.lines.length,
+        action: 'error',
+        matchedBy: null,
+        issues: rowIssues,
+      });
+      continue;
+    }
+
+    const existing = byExtId.get(p.data.externalId);
+    if (existing) {
+      const moCount = moCountByBomId.get(existing.id) || 0;
+      if (moCount > 0) {
+        willSkip++;
+        previewRows.push({
+          rowNumber: p.rowNumber,
+          externalId: p.data.externalId,
+          label: `${existing.code} — ${fgLabel}`,
+          bomCode: existing.code,
+          productLabel: fgLabel,
+          componentCount: p.data.lines.length,
+          action: 'skip',
+          matchedBy: 'external_id',
+          note: `dilewati: BoM sudah dipakai MO (${moCount} MO).`,
+          issues: [],
+        });
+        continue;
+      }
+
+      willUpdate++;
+      previewRows.push({
+        rowNumber: p.rowNumber,
+        externalId: p.data.externalId,
+        label: `${existing.code} — ${fgLabel}`,
+        bomCode: existing.code,
+        productLabel: fgLabel,
+        componentCount: p.data.lines.length,
+        action: 'update',
+        matchedBy: 'external_id',
+        note: `Cocok via external_id (ID #${existing.id}); ${p.data.lines.length} komponen akan diganti.`,
+        issues: [],
+      });
+      continue;
+    }
+
+    const allocatedCode = allocateBomCode(fgProd.sku, usedCodesLower);
+    usedCodesLower.add(allocatedCode.toLowerCase());
+    const warnings: string[] = [];
+    const willBeDraft = activeProductIds.has(fgProd.id);
+    if (willBeDraft) {
+      warnings.push('Sudah ada BoM aktif untuk produk ini; BoM baru akan disimpan sebagai draft.');
+    } else {
+      activeProductIds.add(fgProd.id);
+    }
+
+    willInsert++;
+    previewRows.push({
+      rowNumber: p.rowNumber,
+      externalId: p.data.externalId,
+      label: `${allocatedCode} — ${fgLabel}`,
+      bomCode: allocatedCode,
+      productLabel: fgLabel,
+      componentCount: p.data.lines.length,
+      action: 'insert',
+      matchedBy: null,
+      note: willBeDraft
+        ? `Akan dibuat sebagai DRAFT (${p.data.lines.length} komponen, ${p.data.dosageForm} / ${p.data.bpomStatus})`
+        : `Akan dibuat sebagai AKTIF (${p.data.lines.length} komponen, ${p.data.dosageForm} / ${p.data.bpomStatus})`,
+      warnings,
+      issues: [],
+    });
+  }
+
+  return {
+    entityType: 'boms',
+    batchCode,
+    ignoredColumns,
+    summary: {
+      total: rawBoms.length,
+      willInsert,
+      willUpdate,
+      willSkip,
+      failed,
+      skuFallbackCount: 0,
+      roundedCostCount: 0,
+      largeRoundingCount: 0,
+    },
+    rows: previewRows,
+    issues: allIssues,
+  };
+}
+
+export async function commitBomsImportBatch(
+  tx: DbTx,
+  ctx: ImportActorContext,
+  rawBoms: RawGroupedBomInput[],
+  options: {
+    batchCode: string;
+    fileName?: string;
+    fileSha256?: string;
+    rowOffset?: number;
+    numberFormat?: ImportNumberFormat;
+    shareToAllCompanies?: boolean;
+    dosageForm?: string;
+    bpomStatus?: string;
+    totalChunks?: number;
+    chunkIndex?: number;
+  }
+): Promise<ImportCommitResult> {
+  assertBatchLength(rawBoms);
+  const batchCode = assertValidBatchCode(options.batchCode);
+  if (!batchCode) throw new Error('batchCode wajib diisi saat commit.');
+
+  const externalSource = buildBatchExternalSource('boms', batchCode);
+  const shareToAll = Boolean(options.shareToAllCompanies);
+  const rowOffset = Math.max(0, Math.floor(Number(options.rowOffset || 0)));
+
+  const [existingBatch] = await tx
+    .select()
+    .from(importBatches)
+    .where(
+      and(
+        eq(importBatches.companyId, ctx.activeCompanyId),
+        eq(importBatches.batchCode, batchCode)
+      )
+    )
+    .limit(1);
+
+  if (existingBatch && existingBatch.status === 'rolled_back') {
+    throw new Error(`Batch ${batchCode} sudah dibatalkan dan tidak dapat dipakai ulang.`);
+  }
+
+  let batchId = existingBatch?.id;
+  if (!batchId) {
+    const [createdBatch] = await tx
+      .insert(importBatches)
+      .values({
+        companyId: ctx.activeCompanyId,
+        entityType: 'boms',
+        batchCode,
+        externalSource,
+        fileName: options.fileName ? String(options.fileName).slice(0, 200) : null,
+        fileSha256: options.fileSha256 ? String(options.fileSha256).slice(0, 64) : null,
+        status: 'committing',
+        shareToAllCompanies: shareToAll,
+        createdByUserId: ctx.actorUserId,
+      })
+      .returning({ id: importBatches.id });
+    batchId = createdBatch.id;
+  }
+
+  const seenExtIds = new Set<string>();
+  const validBoms: NormalizedBomImportRow[] = [];
+  const issues: ImportRowIssue[] = [];
+  let failed = 0;
+  const lowerSkusToLookup = new Set<string>();
+
+  for (let i = 0; i < rawBoms.length; i++) {
+    const rawBom = rawBoms[i] || ({} as RawGroupedBomInput);
+    const bomRowNum = Number.isFinite(rawBom.rowNumber) && rawBom.rowNumber > 0 ? Math.floor(rawBom.rowNumber) : rowOffset + i + 2;
+    const res = validateBomImportObject(
+      { ...rawBom, rowNumber: bomRowNum },
+      {
+        numberFormat: options.numberFormat || 'en-US',
+        dosageForm: options.dosageForm,
+        bpomStatus: options.bpomStatus,
+        shareToAllCompanies: shareToAll,
+      }
+    );
+    if (!res.ok || !res.data) {
+      failed++;
+      issues.push(...res.issues);
+      continue;
+    }
+    if (seenExtIds.has(res.data.externalId)) {
+      failed++;
+      issues.push({
+        row: bomRowNum,
+        externalId: res.data.externalId,
+        field: 'id',
+        code: 'DUPLICATE_IN_FILE',
+        message: `External ID BoM "${res.data.externalId}" duplikat di dalam batch.`,
+      });
+      continue;
+    }
+    seenExtIds.add(res.data.externalId);
+    lowerSkusToLookup.add(res.data.productSku.toLowerCase());
+    for (const ln of res.data.lines) {
+      lowerSkusToLookup.add(ln.componentSku.toLowerCase());
+    }
+    validBoms.push(res.data);
+  }
+
+  const extIds = validBoms.map((b) => b.externalId);
+  const skuList = Array.from(lowerSkusToLookup);
+  const skuLookupScope = getProductSkuLookupScope(shareToAll);
+
+  const [existingBomRows, productRows, companyBomCodesRows] = await Promise.all([
+    extIds.length > 0
+      ? tx
+          .select({
+            id: boms.id,
+            code: boms.code,
+            externalId: boms.externalId,
+            productId: boms.productId,
+          })
+          .from(boms)
+          .where(
+            and(
+              inArray(boms.externalId, extIds),
+              eq(boms.companyId, ctx.activeCompanyId)
+            )
+          )
+      : Promise.resolve([]),
+    skuList.length > 0
+      ? tx
+          .select({
+            id: products.id,
+            sku: products.sku,
+            name: products.name,
+            uom: products.uom,
+            isActive: products.isActive,
+            companyId: products.companyId,
+            isShared: products.isShared,
+          })
+          .from(products)
+          .where(
+            skuLookupScope === 'all_companies'
+              ? inArray(sql`lower(${products.sku})`, skuList)
+              : and(
+                  inArray(sql`lower(${products.sku})`, skuList),
+                  or(eq(products.companyId, ctx.activeCompanyId), eq(products.isShared, true))
+                )
+          )
+      : Promise.resolve([]),
+    tx
+      .select({ code: boms.code })
+      .from(boms)
+      .where(eq(boms.companyId, ctx.activeCompanyId)),
+  ]);
+
+  const byExtId = new Map(existingBomRows.filter((r) => r.externalId).map((r) => [r.externalId!, r]));
+  const matchedBomIds = existingBomRows.map((r) => r.id);
+
+  const bySku = new Map<string, BomProductLookupRow[]>();
+  for (const r of productRows) {
+    const k = r.sku.toLowerCase();
+    const list = bySku.get(k);
+    if (list) list.push(r);
+    else bySku.set(k, [r]);
+  }
+
+  const fgProductIds = Array.from(
+    new Set(
+      validBoms
+        .map((b) => pickProductBySku(bySku, b.productSku, ctx.activeCompanyId)?.id)
+        .filter((id): id is number => typeof id === 'number')
+    )
+  );
+
+  const [moUsageRows, activeBomRows] = await Promise.all([
+    matchedBomIds.length > 0
+      ? tx
+          .select({
+            bomId: manufacturingOrders.bomId,
+            cnt: sql<number>`count(*)::int`,
+          })
+          .from(manufacturingOrders)
+          .where(inArray(manufacturingOrders.bomId, matchedBomIds))
+          .groupBy(manufacturingOrders.bomId)
+      : Promise.resolve([]),
+    fgProductIds.length > 0
+      ? tx
+          .select({ productId: boms.productId })
+          .from(boms)
+          .where(
+            and(
+              eq(boms.companyId, ctx.activeCompanyId),
+              inArray(boms.productId, fgProductIds),
+              or(eq(boms.isActive, true), eq(boms.versionStatus, 'active'))
+            )
+          )
+      : Promise.resolve([]),
+  ]);
+
+  const moCountByBomId = new Map(moUsageRows.map((r) => [r.bomId, Number(r.cnt || 0)]));
+  const activeProductIds = new Set(activeBomRows.map((r) => r.productId));
+  const usedCodesLower = new Set(companyBomCodesRows.map((r) => r.code.toLowerCase()));
+
+  let inserted = 0;
+  let updated = 0;
+  let skipped = 0;
+  const touchedIds: number[] = [];
+  const touchedExternalIds: string[] = [];
+
+  for (const bom of validBoms) {
+    const rowIssues: ImportRowIssue[] = [];
+    const fgProd = pickProductBySku(bySku, bom.productSku, ctx.activeCompanyId);
+    if (!fgProd) {
+      rowIssues.push({
+        row: bom.rowNumber,
+        externalId: bom.externalId,
+        field: 'product_tmpl_id',
+        code: 'PRODUCT_NOT_FOUND',
+        message: `Produk jadi SKU "${bom.productSku}" tidak ditemukan di perusahaan aktif.`,
+      });
+    } else if (!fgProd.isActive) {
+      rowIssues.push({
+        row: bom.rowNumber,
+        externalId: bom.externalId,
+        field: 'product_tmpl_id',
+        code: 'PRODUCT_INACTIVE',
+        message: `Produk jadi [${fgProd.sku}] ${fgProd.name} sudah diarsipkan/nonaktif.`,
+      });
+    } else if (!normalizedUomMatchesProduct(bom.uom, fgProd.uom)) {
+      rowIssues.push({
+        row: bom.rowNumber,
+        externalId: bom.externalId,
+        field: 'product_uom_id',
+        code: 'UOM_MISMATCH',
+        message: `Satuan BoM "${bom.uom}" berbeda dengan satuan produk jadi [${fgProd.sku}] di ERP ("${fgProd.uom}").`,
+      });
+    }
+
+    const resolvedLines: Array<{ componentId: number; qty: number }> = [];
+    for (const ln of bom.lines) {
+      const compProd = pickProductBySku(bySku, ln.componentSku, ctx.activeCompanyId);
+      if (!compProd) {
+        rowIssues.push({
+          row: ln.rowNumber,
+          externalId: bom.externalId,
+          field: 'bom_line_ids/product_id',
+          code: 'COMPONENT_NOT_FOUND',
+          message: `Komponen SKU "${ln.componentSku}" tidak ditemukan di perusahaan aktif.`,
+        });
+      } else if (!compProd.isActive) {
+        rowIssues.push({
+          row: ln.rowNumber,
+          externalId: bom.externalId,
+          field: 'bom_line_ids/product_id',
+          code: 'PRODUCT_INACTIVE',
+          message: `Komponen [${compProd.sku}] ${compProd.name} sudah diarsipkan/nonaktif.`,
+        });
+      } else if (!normalizedUomMatchesProduct(ln.uom, compProd.uom)) {
+        rowIssues.push({
+          row: ln.rowNumber,
+          externalId: bom.externalId,
+          field: 'bom_line_ids/product_uom_id',
+          code: 'UOM_MISMATCH',
+          message: `Satuan komponen [${compProd.sku}] "${ln.uom}" berbeda dengan satuan di ERP ("${compProd.uom}").`,
+        });
+      } else {
+        resolvedLines.push({ componentId: compProd.id, qty: ln.qty });
+      }
+    }
+
+    if (rowIssues.length > 0 || !fgProd) {
+      failed++;
+      issues.push(...rowIssues);
+      continue;
+    }
+
+    const existing = byExtId.get(bom.externalId);
+    if (existing) {
+      const moCount = moCountByBomId.get(existing.id) || 0;
+      if (moCount > 0) {
+        skipped++;
+        issues.push({
+          row: bom.rowNumber,
+          externalId: bom.externalId,
+          field: 'id',
+          code: 'BOM_USED_BY_MO',
+          message: `dilewati: BoM sudah dipakai MO (${moCount} MO).`,
+        });
+        continue;
+      }
+
+      // Preserve original externalSource, code, version, versionStatus, isActive on update.
+      await tx
+        .update(boms)
+        .set({
+          productId: fgProd.id,
+          batchSize: bom.qty.toFixed(2),
+          dosageForm: bom.dosageForm,
+          bpomStatus: bom.bpomStatus,
+          bomType: bom.bomType,
+          consumption: 'flexible',
+          maklonFeePerUnit: 0,
+          clientId: null,
+          isShared: bom.isShared,
+        })
+        .where(and(eq(boms.id, existing.id), eq(boms.companyId, ctx.activeCompanyId)));
+
+      await tx.delete(bomLines).where(eq(bomLines.bomId, existing.id));
+      await tx.insert(bomLines).values(
+        resolvedLines.map((ln) => ({
+          userId: ctx.workspaceUserId,
+          companyId: ctx.activeCompanyId,
+          bomId: existing.id,
+          componentId: ln.componentId,
+          qtyPerBatch: ln.qty.toFixed(3),
+          allowancePct: '0',
+          supplySource: 'factory_stock',
+        }))
+      );
+
+      touchedIds.push(existing.id);
+      touchedExternalIds.push(bom.externalId);
+      updated++;
+    } else {
+      const code = allocateBomCode(fgProd.sku, usedCodesLower);
+      usedCodesLower.add(code.toLowerCase());
+      const isDraft = activeProductIds.has(fgProd.id);
+      if (!isDraft) activeProductIds.add(fgProd.id);
+
+      const [insertedBom] = await tx
+        .insert(boms)
+        .values({
+          userId: ctx.workspaceUserId,
+          companyId: ctx.activeCompanyId,
+          isShared: bom.isShared,
+          code,
+          version: 'v1.0',
+          versionStatus: isDraft ? 'draft' : 'active',
+          isActive: !isDraft,
+          productId: fgProd.id,
+          clientId: null,
+          batchSize: bom.qty.toFixed(2),
+          dosageForm: bom.dosageForm,
+          bpomStatus: bom.bpomStatus,
+          bomType: bom.bomType,
+          consumption: 'flexible',
+          maklonFeePerUnit: 0,
+          externalSource,
+          externalId: bom.externalId,
+        })
+        .returning({ id: boms.id });
+
+      await tx.insert(bomLines).values(
+        resolvedLines.map((ln) => ({
+          userId: ctx.workspaceUserId,
+          companyId: ctx.activeCompanyId,
+          bomId: insertedBom.id,
+          componentId: ln.componentId,
+          qtyPerBatch: ln.qty.toFixed(3),
+          allowancePct: '0',
+          supplySource: 'factory_stock',
+        }))
+      );
+
+      touchedIds.push(insertedBom.id);
+      touchedExternalIds.push(bom.externalId);
+      inserted++;
+    }
+  }
+
+  const chunkStatus: 'completed' | 'partial' | 'failed' =
+    failed > 0 && inserted + updated + skipped === 0
+      ? 'failed'
+      : failed > 0
+        ? 'partial'
+        : 'completed';
+
+  const isLastChunk =
+    options.totalChunks === undefined ||
+    options.chunkIndex === undefined ||
+    options.chunkIndex + 1 >= options.totalChunks;
+
+  const prevTotal = existingBatch?.totalRows || 0;
+  const prevInserted = existingBatch?.insertedCount || 0;
+  const prevUpdated = existingBatch?.updatedCount || 0;
+  const prevSkipped = existingBatch?.skippedCount || 0;
+  const prevFailed = existingBatch?.failedCount || 0;
+  const nextTotalFailed = prevFailed + failed;
+  const nextTotalOk = prevInserted + inserted + prevUpdated + updated + prevSkipped + skipped;
+  const batchStatus: 'committing' | 'completed' | 'partial' | 'failed' = !isLastChunk
+    ? 'committing'
+    : nextTotalFailed > 0 && nextTotalOk === 0
+      ? 'failed'
+      : nextTotalFailed > 0
+        ? 'partial'
+        : 'completed';
+
+  await tx
+    .update(importBatches)
+    .set({
+      totalRows: prevTotal + rawBoms.length,
+      insertedCount: prevInserted + inserted,
+      updatedCount: prevUpdated + updated,
+      skippedCount: prevSkipped + skipped,
+      failedCount: nextTotalFailed,
+      status: batchStatus,
+      errorSummaryJson:
+        issues.length > 0
+          ? JSON.stringify(issues.slice(0, 100))
+          : existingBatch?.errorSummaryJson || null,
+      committedAt: isLastChunk ? new Date() : existingBatch?.committedAt || null,
+      updatedAt: new Date(),
+    })
+    .where(eq(importBatches.id, batchId));
+
+  await writeAuditLog(tx, {
+    companyId: ctx.activeCompanyId,
+    userId: ctx.actorUserId,
+    action: 'import_data_commit',
+    entityType: 'bom',
+    entityId: batchId,
+    summary: `Impor batch BoM ${batchCode}: ${inserted} baru, ${updated} diperbarui, ${skipped} dilewati, ${failed} gagal`,
+    afterJson: JSON.stringify({
+      batchCode,
+      externalSource,
+      chunkIndex: options.chunkIndex ?? 0,
+      totalChunks: options.totalChunks ?? 1,
+      inserted,
+      updated,
+      skipped,
+      failed,
+      shareToAllCompanies: shareToAll,
+      dosageForm: options.dosageForm || null,
+      bpomStatus: options.bpomStatus || null,
+      touchedIds,
+      touchedExternalIds,
+    }),
+  });
+
+  return {
+    batchCode,
+    externalSource,
+    entityType: 'boms',
+    status: chunkStatus,
+    total: rawBoms.length,
+    inserted,
+    updated,
+    skipped,
+    failed,
+    issues,
+  };
+}
+
+// ============================================================================
 // LIST & SAFE ROLLBACK BY EXTERNAL_SOURCE
 // ============================================================================
 export async function listImportBatches(
@@ -1338,6 +2199,17 @@ async function countProductReferences(tx: DbTx, productIds: number[]): Promise<n
   return checks.reduce((sum, r) => sum + Number(r[0]?.cnt || 0), 0);
 }
 
+async function countBomReferences(tx: DbTx, bomIds: number[]): Promise<number> {
+  if (bomIds.length === 0) return 0;
+  const checks = await Promise.all([
+    tx.select({ cnt: sql<number>`count(*)::int` }).from(manufacturingOrders).where(inArray(manufacturingOrders.bomId, bomIds)),
+    tx.select({ cnt: sql<number>`count(*)::int` }).from(salesOrders).where(inArray(salesOrders.bomId, bomIds)),
+    tx.select({ cnt: sql<number>`count(*)::int` }).from(salesOrderLines).where(inArray(salesOrderLines.bomId, bomIds)),
+    tx.select({ cnt: sql<number>`count(*)::int` }).from(moUnbuilds).where(inArray(moUnbuilds.bomId, bomIds)),
+  ]);
+  return checks.reduce((sum, r) => sum + Number(r[0]?.cnt || 0), 0);
+}
+
 export async function rollbackImportBatch(
   tx: DbTx,
   ctx: ImportActorContext,
@@ -1366,7 +2238,8 @@ export async function rollbackImportBatch(
     return { batchCode: safeCode, deletedCount: 0 };
   }
 
-  const auditEntityType = entityType === 'partners' ? 'partner' : 'product';
+  const auditEntityType =
+    entityType === 'partners' ? 'partner' : entityType === 'products' ? 'product' : 'bom';
 
   // Step 2A: Reject rollback if any newer non-ROLLED_BACK batch in the same company & entity
   // inserted or updated any overlapping row.
@@ -1400,15 +2273,25 @@ export async function rollbackImportBatch(
               eq(partners.externalSource, batch.externalSource)
             )
           )
-      : await tx
-          .select({ id: products.id, externalId: products.externalId })
-          .from(products)
-          .where(
-            and(
-              eq(products.companyId, ctx.activeCompanyId),
-              eq(products.externalSource, batch.externalSource)
+      : entityType === 'products'
+        ? await tx
+            .select({ id: products.id, externalId: products.externalId })
+            .from(products)
+            .where(
+              and(
+                eq(products.companyId, ctx.activeCompanyId),
+                eq(products.externalSource, batch.externalSource)
+              )
             )
-          );
+        : await tx
+            .select({ id: boms.id, externalId: boms.externalId })
+            .from(boms)
+            .where(
+              and(
+                eq(boms.companyId, ctx.activeCompanyId),
+                eq(boms.externalSource, batch.externalSource)
+              )
+            );
 
   const createdIds = targetRows.map((r) => r.id);
   const createdExtIds = targetRows
@@ -1518,7 +2401,7 @@ export async function rollbackImportBatch(
         );
       deletedCount = createdIds.length;
     }
-  } else {
+  } else if (entityType === 'products') {
     const refCount = await countProductReferences(tx, createdIds);
     if (refCount > 0) {
       throw new Error(
@@ -1532,6 +2415,25 @@ export async function rollbackImportBatch(
           and(
             eq(products.companyId, ctx.activeCompanyId),
             eq(products.externalSource, batch.externalSource)
+          )
+        );
+      deletedCount = createdIds.length;
+    }
+  } else {
+    const refCount = await countBomReferences(tx, createdIds);
+    if (refCount > 0) {
+      throw new Error(
+        `Rollback ditolak: ${refCount} dokumen (MO/SO/Unbuild) masih mereferensikan BoM dari batch ${safeCode}.`
+      );
+    }
+    if (createdIds.length > 0) {
+      await tx.delete(bomLines).where(inArray(bomLines.bomId, createdIds));
+      await tx
+        .delete(boms)
+        .where(
+          and(
+            eq(boms.companyId, ctx.activeCompanyId),
+            eq(boms.externalSource, batch.externalSource)
           )
         );
       deletedCount = createdIds.length;
@@ -1552,7 +2454,7 @@ export async function rollbackImportBatch(
     companyId: ctx.activeCompanyId,
     userId: ctx.actorUserId,
     action: 'import_data_rollback',
-    entityType: entityType === 'partners' ? 'partner' : 'product',
+    entityType: auditEntityType,
     entityId: batch.id,
     summary: `Rollback batch impor ${safeCode} (${entityType}): ${deletedCount} baris dihapus`,
     afterJson: JSON.stringify({

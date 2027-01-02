@@ -163,6 +163,8 @@ export function normalizeLegacyBom(
     bomType: 'manufacture',
     subcontractVendorId: null,
     consumption: 'flexible',
+    externalSource: null,
+    externalId: null,
   };
 }
 
