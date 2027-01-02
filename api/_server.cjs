@@ -37,6 +37,7 @@ __export(schema_exports, {
   bankAccounts: () => bankAccounts,
   bomByproducts: () => bomByproducts,
   bomChangeLog: () => bomChangeLog,
+  bomChatterItems: () => bomChatterItems,
   bomLines: () => bomLines,
   bomLinesRelations: () => bomLinesRelations,
   bomOperations: () => bomOperations,
@@ -127,7 +128,7 @@ __export(schema_exports, {
   workcentersRelations: () => workcentersRelations,
   workspaceMembers: () => workspaceMembers
 });
-var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, bomByproducts, bomChangeLog, stockScraps, moUnbuilds, reorderRules, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, poMessages, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, expenseCategories, expenseReports, expenses, expenseAttachments, expenseMessages, expenseReportMessages, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations, pricelists, repairOrders, repairOrderLines, repairOrderOperations, repairMessages, importBatches;
+var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, bomByproducts, bomChangeLog, bomChatterItems, stockScraps, moUnbuilds, reorderRules, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, poMessages, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, expenseCategories, expenseReports, expenses, expenseAttachments, expenseMessages, expenseReportMessages, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations, pricelists, repairOrders, repairOrderLines, repairOrderOperations, repairMessages, importBatches;
 var init_schema = __esm({
   "src/db/schema.ts"() {
     import_drizzle_orm = require("drizzle-orm");
@@ -500,6 +501,21 @@ var init_schema = __esm({
       oldValue: (0, import_pg_core.text)("old_value"),
       newValue: (0, import_pg_core.text)("new_value"),
       summary: (0, import_pg_core.text)("summary")
+    });
+    bomChatterItems = (0, import_pg_core.pgTable)("bom_chatter_items", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      bomId: (0, import_pg_core.integer)("bom_id").references(() => boms.id, { onDelete: "cascade" }).notNull(),
+      kind: (0, import_pg_core.text)("kind").notNull().default("note"),
+      // 'note' | 'attachment'
+      body: (0, import_pg_core.text)("body").notNull().default(""),
+      fileName: (0, import_pg_core.text)("file_name"),
+      storageBucket: (0, import_pg_core.text)("storage_bucket").default("bom-attachments"),
+      filePath: (0, import_pg_core.text)("file_path"),
+      mimeType: (0, import_pg_core.text)("mime_type"),
+      sizeBytes: (0, import_pg_core.integer)("size_bytes"),
+      createdBy: (0, import_pg_core.integer)("created_by").references(() => users.id, { onDelete: "set null" }),
+      createdAt: (0, import_pg_core.timestamp)("created_at", { withTimezone: true }).defaultNow().notNull()
     });
     stockScraps = (0, import_pg_core.pgTable)("stock_scraps", {
       id: (0, import_pg_core.serial)("id").primaryKey(),
@@ -2577,7 +2593,18 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
     hasMissingBomsExternalId = Number(row?.cnt || 0) < 2 || !row?.has_idx;
   } catch {
   }
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses && !hasNonNullableExpensePublicUrl && !hasMissingExpenseReports && !hasMissingRepair && !hasMissingRepairParity && !hasMissingLookupIndexes && !hasMissingDecimalTaxRate && !hasMissingImportInfra && !hasMissingProductsIsActive && !hasMissingBomsExternalId) {
+  let hasMissingBomChatter = false;
+  try {
+    const chatterRes = await pool.query(
+      `SELECT
+         (to_regclass('public.bom_chatter_items') IS NOT NULL) AS exists,
+         (to_regclass('public.idx_bom_chatter_company_bom_created') IS NOT NULL) AS has_idx`
+    );
+    const row = chatterRes.rows[0];
+    hasMissingBomChatter = !row?.exists || !row?.has_idx;
+  } catch {
+  }
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses && !hasNonNullableExpensePublicUrl && !hasMissingExpenseReports && !hasMissingRepair && !hasMissingRepairParity && !hasMissingLookupIndexes && !hasMissingDecimalTaxRate && !hasMissingImportInfra && !hasMissingProductsIsActive && !hasMissingBomsExternalId && !hasMissingBomChatter) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -2843,12 +2870,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlBomsExternalId);
     }
+    if (hasMissingBomChatter) {
+      const sqlBomChatter = await readMigrationSqlFile("035_bom_chatter.sql");
+      if (!sqlBomChatter) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 035_bom_chatter.sql belum diterapkan di database. Jalankan src/db/migrations/035_bom_chatter.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlBomChatter);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : hasNonNullableExpensePublicUrl ? "Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda." : hasMissingExpenseReports ? "Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda." : hasMissingRepair ? "Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda." : hasMissingRepairParity ? "Migrasi Paritas Repair Odoo (029) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda." : hasMissingLookupIndexes ? "Migrasi Indeks Lookup (030) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/030_lookup_trgm_indexes.sql pada SQL Editor Supabase Anda." : hasMissingDecimalTaxRate ? "Migrasi Tarif Pajak Desimal (031) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/031_decimal_tax_rate.sql pada SQL Editor Supabase Anda." : hasMissingImportInfra ? "Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda." : hasMissingProductsIsActive ? "Migrasi Arsip Produk (033) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda." : hasMissingBomsExternalId ? "Migrasi External ID BoM (034) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/034_boms_external_id.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : hasNonNullableExpensePublicUrl ? "Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda." : hasMissingExpenseReports ? "Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda." : hasMissingRepair ? "Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda." : hasMissingRepairParity ? "Migrasi Paritas Repair Odoo (029) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda." : hasMissingLookupIndexes ? "Migrasi Indeks Lookup (030) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/030_lookup_trgm_indexes.sql pada SQL Editor Supabase Anda." : hasMissingDecimalTaxRate ? "Migrasi Tarif Pajak Desimal (031) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/031_decimal_tax_rate.sql pada SQL Editor Supabase Anda." : hasMissingImportInfra ? "Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda." : hasMissingProductsIsActive ? "Migrasi Arsip Produk (033) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda." : hasMissingBomsExternalId ? "Migrasi External ID BoM (034) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/034_boms_external_id.sql pada SQL Editor Supabase Anda." : hasMissingBomChatter ? "Migrasi Chatter BoM (035) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/035_bom_chatter.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -3567,13 +3604,17 @@ async function runFastSchemaProbe() {
            WHERE n.nspname = 'public' AND c.relname = 'boms'
              AND a.attname = 'external_id' AND a.attnum > 0 AND NOT a.attisdropped
          )
-       ) AS boms_external_id_ready`,
+       ) AS boms_external_id_ready,
+       (
+         to_regclass('public.bom_chatter_items') IS NOT NULL AND
+         to_regclass('public.idx_bom_chatter_company_bom_created') IS NOT NULL
+       ) AS bom_chatter_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
   return {
     allTablesPresent: (row?.table_count ?? 0) === FAST_PROBE_TABLES.length,
-    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT && (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT && Boolean(row?.expense_attachments_private_ready) && Boolean(row?.expense_reports_ready) && Boolean(row?.repair_ready) && Boolean(row?.products_archive_ready) && Boolean(row?.boms_external_id_ready),
+    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT && (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT && Boolean(row?.expense_attachments_private_ready) && Boolean(row?.expense_reports_ready) && Boolean(row?.repair_ready) && Boolean(row?.products_archive_ready) && Boolean(row?.boms_external_id_ready) && Boolean(row?.bom_chatter_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready)
@@ -4070,7 +4111,8 @@ ALTER TABLE user_preferences
         "expense_report_messages",
         "repair_orders",
         "repair_order_lines",
-        "repair_messages"
+        "repair_messages",
+        "bom_chatter_items"
       ])
     );
     REQUIRED_SENTINEL_COLUMN_COUNT = 21;
@@ -10480,7 +10522,7 @@ __export(vercel_entry_exports, {
 module.exports = __toCommonJS(vercel_entry_exports);
 
 // src/server/createApp.ts
-var import_express6 = __toESM(require("express"), 1);
+var import_express7 = __toESM(require("express"), 1);
 var import_dotenv = __toESM(require("dotenv"), 1);
 var import_drizzle_orm23 = require("drizzle-orm");
 init_db();
@@ -10995,8 +11037,10 @@ var requireAdmin = (req, res, next) => {
 var import_node_crypto2 = __toESM(require("node:crypto"), 1);
 var MAX_LOGO_BYTES = 2 * 1024 * 1024;
 var MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
+var MAX_BOM_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 var DEFAULT_LOGO_BUCKET = "company-logos";
 var DEFAULT_EXPENSE_BUCKET = "expense-receipts";
+var DEFAULT_BOM_BUCKET = "bom-attachments";
 var ALLOWED_RECEIPT_MIMES = [
   "application/pdf",
   "image/png",
@@ -11387,6 +11431,166 @@ async function createExpenseReceiptSignedUrl(bucket, objectPath, expiresInSecond
 async function deleteExpenseReceiptFromSupabase(bucket, objectPath) {
   const cfg = resolveSupabaseExpenseStorageConfig();
   if (!cfg || !objectPath) return;
+  const targetBucket = cleanEnv(bucket) || cfg.bucket;
+  await fetch(`${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(targetBucket)}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ prefixes: [objectPath] })
+  }).catch(() => {
+  });
+}
+function resolveSupabaseBomStorageConfig() {
+  const bucket = cleanEnv(process.env.SUPABASE_BOM_BUCKET) || DEFAULT_BOM_BUCKET;
+  return resolveSupabaseBaseConfig(bucket);
+}
+function sanitizeAttachmentFileName(rawName, fallbackExt) {
+  const base = String(rawName || "").split(/[\\/]/).pop() || "";
+  const cleaned = base.replace(/[\u0000-\u001F\u007F<>:"|?*]/g, "_").replace(/\.{2,}/g, ".").replace(/\s+/g, " ").trim();
+  const safe = cleaned.slice(0, 140).replace(/^\.+/, "");
+  return safe || `lampiran.${fallbackExt}`;
+}
+function detectAllowedBomAttachmentFile(buffer, declaredMime) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new StorageUploadError("EMPTY_FILE", 400, "File lampiran tidak boleh kosong.");
+  }
+  if (buffer.length > MAX_BOM_ATTACHMENT_BYTES) {
+    throw new StorageUploadError(
+      "FILE_TOO_LARGE",
+      413,
+      "Ukuran file lampiran melebihi batas maksimal 4 MB."
+    );
+  }
+  const detected = detectAllowedReceiptFile(buffer, declaredMime);
+  return detected;
+}
+function validateBomAttachmentObjectPath(objectPath) {
+  const clean = String(objectPath || "").trim();
+  if (!clean || clean.startsWith("/") || clean.includes("\\") || /[\u0000-\u001F\u007F]/.test(clean)) {
+    throw new StorageUploadError(
+      "SIGNED_URL_FAILED",
+      400,
+      "Path lampiran BoM tidak valid."
+    );
+  }
+  const segments = clean.split("/");
+  if (segments[0] !== "boms" || segments.some((seg) => !seg || seg === "." || seg === "..")) {
+    throw new StorageUploadError(
+      "SIGNED_URL_FAILED",
+      400,
+      "Path lampiran BoM di luar direktori yang diizinkan."
+    );
+  }
+  return segments.map((seg) => encodeURIComponent(seg)).join("/");
+}
+async function uploadBomAttachmentToSupabase(companyId, bomId, fileBuffer, originalFileName, declaredMime) {
+  const cfg = resolveSupabaseBomStorageConfig();
+  if (!cfg) {
+    throw new StorageUploadError(
+      "STORAGE_NOT_CONFIGURED",
+      503,
+      "Supabase Storage belum dikonfigurasi pada server. Set environment variable SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY."
+    );
+  }
+  const detected = detectAllowedBomAttachmentFile(fileBuffer, declaredMime);
+  await ensurePrivateExpenseBucket(cfg);
+  const safeCompanyId = Math.max(1, Math.floor(companyId));
+  const safeBomId = Math.max(1, Math.floor(bomId));
+  const objectPath = `boms/${safeCompanyId}/${safeBomId}/${import_node_crypto2.default.randomUUID()}.${detected.ext}`;
+  const encodedPath = validateBomAttachmentObjectPath(objectPath);
+  const uploadUrl = `${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
+  const resp = await fetch(uploadUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      "Content-Type": detected.mime,
+      "x-upsert": "false",
+      "cache-control": "private, max-age=0"
+    },
+    body: new Uint8Array(fileBuffer)
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    const lower = errText.toLowerCase();
+    if (lower.includes("bucket") && lower.includes("not found")) {
+      ensuredPrivateBuckets.delete(`${cfg.supabaseUrl}|${cfg.bucket}`);
+      throw new StorageUploadError(
+        "BUCKET_NOT_FOUND",
+        503,
+        `Bucket privat Supabase Storage "${cfg.bucket}" belum dibuat. Buat bucket privat bernama "${cfg.bucket}" di Supabase Dashboard \u2192 Storage.`
+      );
+    }
+    throw new StorageUploadError(
+      "STORAGE_UPLOAD_FAILED",
+      502,
+      `Gagal mengunggah lampiran BoM ke Supabase Storage (${resp.status}).`
+    );
+  }
+  const cleanName = sanitizeAttachmentFileName(originalFileName, detected.ext);
+  return {
+    objectPath,
+    bucket: cfg.bucket,
+    mimeType: detected.mime,
+    fileSize: fileBuffer.length,
+    fileName: cleanName
+  };
+}
+async function createBomAttachmentSignedUrl(bucket, objectPath, expiresInSeconds = 300) {
+  const cfg = resolveSupabaseBomStorageConfig();
+  if (!cfg) {
+    throw new StorageUploadError(
+      "STORAGE_NOT_CONFIGURED",
+      503,
+      "Supabase Storage belum dikonfigurasi pada server."
+    );
+  }
+  const targetBucket = cleanEnv(bucket) || cfg.bucket;
+  const encodedPath = validateBomAttachmentObjectPath(objectPath);
+  const safeExpiresIn = Math.max(60, Math.min(300, Math.floor(expiresInSeconds) || 300));
+  const signEndpoint = `${cfg.supabaseUrl}/storage/v1/object/sign/${encodeURIComponent(targetBucket)}/${encodedPath}`;
+  const resp = await fetch(signEndpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ expiresIn: safeExpiresIn })
+  });
+  if (!resp.ok) {
+    throw new StorageUploadError(
+      "SIGNED_URL_FAILED",
+      502,
+      `Gagal membuat tautan akses sementara lampiran BoM (${resp.status}).`
+    );
+  }
+  const data = await resp.json().catch(() => null);
+  const rawSigned = data?.signedURL || data?.signedUrl || "";
+  if (!rawSigned) {
+    throw new StorageUploadError(
+      "SIGNED_URL_FAILED",
+      502,
+      "Supabase Storage tidak mengembalikan tautan akses sementara."
+    );
+  }
+  const fullSignedUrl = /^https?:\/\//i.test(rawSigned) ? rawSigned : `${cfg.supabaseUrl}/storage/v1${rawSigned.startsWith("/") ? "" : "/"}${rawSigned}`;
+  return {
+    signedUrl: fullSignedUrl,
+    expiresIn: safeExpiresIn
+  };
+}
+async function deleteBomAttachmentFromSupabase(bucket, objectPath) {
+  const cfg = resolveSupabaseBomStorageConfig();
+  if (!cfg || !objectPath) return;
+  try {
+    validateBomAttachmentObjectPath(objectPath);
+  } catch {
+    return;
+  }
   const targetBucket = cleanEnv(bucket) || cfg.bucket;
   await fetch(`${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(targetBucket)}`, {
     method: "DELETE",
@@ -31841,6 +32045,7 @@ function createLookupRouter() {
 }
 
 // src/server/workspaceLite.ts
+var import_express5 = __toESM(require("express"), 1);
 var import_drizzle_orm16 = require("drizzle-orm");
 init_db();
 init_companies();
@@ -34372,6 +34577,132 @@ async function collectProductReferenceHits(tx, productIds) {
   }
   return hits;
 }
+var BOM_CHATTER_NOTE_MAX_LEN = 2e3;
+function sanitizeChatterNoteBody(raw) {
+  const input = typeof raw === "string" ? raw : "";
+  const withoutScripts = input.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?>[\s\S]*?<\/style>/gi, " ");
+  const withoutTags = withoutScripts.replace(/<[^>]*>/g, "");
+  const withoutControls = withoutTags.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  const normalized = withoutControls.split("\n").map((line) => line.replace(/[ \t]+$/g, "")).join("\n").replace(/\n{4,}/g, "\n\n\n").trim();
+  if (!normalized) {
+    return {
+      ok: false,
+      code: "NOTE_EMPTY",
+      messageKey: "err.bomChatter.noteEmpty",
+      error: "Isi catatan tidak boleh kosong."
+    };
+  }
+  if (normalized.length > BOM_CHATTER_NOTE_MAX_LEN) {
+    return {
+      ok: false,
+      code: "NOTE_TOO_LONG",
+      messageKey: "err.bomChatter.noteTooLong",
+      error: `Catatan maksimal ${BOM_CHATTER_NOTE_MAX_LEN} karakter.`
+    };
+  }
+  return { ok: true, text: normalized };
+}
+function canActorManageBomChatter(req) {
+  if (req.dbUser?.role === "admin" || req.activeCompany?.role === "admin") {
+    return true;
+  }
+  return hasCompanyPermission(req, { module: "manufacturing", action: "create_mo" }) || hasCompanyPermission(req, { module: "manufacturing", action: "validate_mo" }) || hasCompanyPermission(req, { module: "manufacturing", action: "cancel_mo" });
+}
+function canDeleteBomChatterItem(actor, item) {
+  if (actor.canManageManufacturing) return true;
+  if (item.createdBy !== null && item.createdBy === actor.userId) return true;
+  return false;
+}
+function safeJsonParse(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function formatBomAuditLogEntry(row, targetBomId) {
+  const afterObj = safeJsonParse(row.afterJson);
+  const beforeObj = safeJsonParse(row.beforeJson);
+  if (row.action === "bulk_archive_boms" || row.action === "bulk_unarchive_boms") {
+    const ids = Array.isArray(afterObj?.sampleIds) ? afterObj.sampleIds.map(Number) : [];
+    if (row.entityId !== targetBomId && !ids.includes(targetBomId)) return null;
+  } else if (row.action === "import_data_commit") {
+    const touched = Array.isArray(afterObj?.touchedIds) ? afterObj.touchedIds.map(Number) : [];
+    if (!touched.includes(targetBomId)) return null;
+  } else if (row.entityId !== targetBomId) {
+    return null;
+  }
+  const changes = [];
+  if (row.action === "update_bom" && Array.isArray(afterObj?.changes)) {
+    for (const c of afterObj.changes) {
+      if (!c || typeof c !== "object") continue;
+      const co = c;
+      changes.push({
+        fieldName: String(co.fieldName || "Field"),
+        oldValue: String(co.oldValue ?? "\u2014"),
+        newValue: String(co.newValue ?? "\u2014"),
+        summary: String(co.summary || "")
+      });
+    }
+  } else if (row.action === "duplicate_bom" && afterObj) {
+    changes.push({
+      fieldName: "Duplicate",
+      oldValue: String(beforeObj?.sourceCode || "\u2014"),
+      newValue: String(afterObj.code || afterObj.newCode || "Draft"),
+      summary: `Salinan dari ${String(beforeObj?.sourceCode || "BoM")} -> ${String(afterObj.code || afterObj.newCode || "Draft")}`
+    });
+  } else if (row.action === "bulk_archive_boms") {
+    changes.push({
+      fieldName: "Status",
+      oldValue: "Active",
+      newValue: "Archived",
+      summary: "Status BoM: Active -> Archived"
+    });
+  } else if (row.action === "bulk_unarchive_boms") {
+    changes.push({
+      fieldName: "Status",
+      oldValue: "Archived",
+      newValue: "Active",
+      summary: "Status BoM: Archived -> Active"
+    });
+  } else if (row.action === "activate_bom_version") {
+    changes.push({
+      fieldName: "Version Status",
+      oldValue: "Draft / Inactive",
+      newValue: "Active",
+      summary: "Versi BoM diaktifkan"
+    });
+  } else if (row.action === "create_bom_version" && afterObj) {
+    changes.push({
+      fieldName: "Version",
+      oldValue: String(beforeObj?.version || "\u2014"),
+      newValue: String(afterObj.version || afterObj.code || "New Version"),
+      summary: row.summary
+    });
+  } else if (row.action === "import_data_commit" && afterObj) {
+    const batchCode = String(afterObj.batchCode || "");
+    const source = String(afterObj.externalSource || "Odoo");
+    changes.push({
+      fieldName: "Import",
+      oldValue: source,
+      newValue: batchCode || "Imported",
+      summary: batchCode ? `Diimpor dari ${source} (${batchCode})` : row.summary
+    });
+  }
+  return {
+    id: `audit-${row.id}`,
+    dbId: row.id,
+    kind: "audit",
+    action: row.action,
+    authorName: row.authorName || row.authorEmail || "Sistem",
+    body: row.summary,
+    createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    canDelete: false,
+    changes
+  };
+}
 function registerPaginatedListRoutes(app) {
   app.get(
     "/api/products",
@@ -35066,6 +35397,16 @@ function registerPaginatedListRoutes(app) {
           if (blocked.length > 0) {
             return { ok: false, blocked };
           }
+          const attachmentFiles = await tx.select({
+            storageBucket: bomChatterItems.storageBucket,
+            filePath: bomChatterItems.filePath
+          }).from(bomChatterItems).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.inArray)(bomChatterItems.bomId, ids),
+              (0, import_drizzle_orm16.eq)(bomChatterItems.kind, "attachment"),
+              ...req.activeCompanyId ? [(0, import_drizzle_orm16.eq)(bomChatterItems.companyId, req.activeCompanyId)] : []
+            )
+          );
           await tx.delete(bomLines).where((0, import_drizzle_orm16.inArray)(bomLines.bomId, ids));
           const deleted = await tx.delete(boms).where(
             (0, import_drizzle_orm16.and)(
@@ -35074,7 +35415,7 @@ function registerPaginatedListRoutes(app) {
               (0, import_drizzle_orm16.inArray)(boms.id, ids)
             )
           ).returning({ id: boms.id, code: boms.code });
-          return { ok: true, deleted };
+          return { ok: true, deleted, attachmentFiles };
         });
         if (!result.ok) {
           return res.status(409).json({
@@ -35082,6 +35423,16 @@ function registerPaginatedListRoutes(app) {
             error: formatBomDeleteBlockedMessage(result.blocked),
             blockedBoms: result.blocked
           });
+        }
+        if (result.attachmentFiles.length > 0) {
+          await Promise.allSettled(
+            result.attachmentFiles.filter((f) => Boolean(f.filePath)).map(
+              (f) => deleteBomAttachmentFromSupabase(
+                f.storageBucket || "bom-attachments",
+                String(f.filePath)
+              )
+            )
+          );
         }
         await writeAuditLog(db, {
           companyId: req.activeCompanyId ?? null,
@@ -35465,6 +35816,530 @@ function registerPaginatedListRoutes(app) {
       } catch (error) {
         console.error("Update bom error:", error);
         return res.status(500).json({ error: "Gagal menyimpan perubahan BoM." });
+      }
+    })
+  );
+  app.get(
+    "/api/boms/:id/chatter",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "view"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({
+            code: "INVALID_BOM_ID",
+            messageKey: "err.bomChatter.invalidBomId",
+            error: "ID BoM tidak valid."
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: "Konteks perusahaan aktif tidak ditemukan." });
+        }
+        const scope = getRequestScope2(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const canManage = canActorManageBomChatter(req);
+        const [bomRow] = await db.select({ id: boms.id, code: boms.code, companyId: boms.companyId }).from(boms).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(boms.id, bomId),
+            (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+            (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.eq)(boms.companyId, activeCompanyId), (0, import_drizzle_orm16.eq)(boms.isShared, true))
+          )
+        ).limit(1);
+        if (!bomRow) {
+          return res.status(404).json({
+            code: "BOM_NOT_FOUND",
+            messageKey: "err.bomChatter.bomNotFound",
+            error: "BoM tidak ditemukan."
+          });
+        }
+        const [chatterRows, auditRows] = await runDbTasks([
+          () => db.select({
+            id: bomChatterItems.id,
+            companyId: bomChatterItems.companyId,
+            bomId: bomChatterItems.bomId,
+            kind: bomChatterItems.kind,
+            body: bomChatterItems.body,
+            fileName: bomChatterItems.fileName,
+            storageBucket: bomChatterItems.storageBucket,
+            filePath: bomChatterItems.filePath,
+            mimeType: bomChatterItems.mimeType,
+            sizeBytes: bomChatterItems.sizeBytes,
+            createdBy: bomChatterItems.createdBy,
+            createdAt: bomChatterItems.createdAt,
+            authorName: users.displayName,
+            authorEmail: users.email
+          }).from(bomChatterItems).leftJoin(users, (0, import_drizzle_orm16.eq)(bomChatterItems.createdBy, users.id)).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(bomChatterItems.companyId, activeCompanyId),
+              (0, import_drizzle_orm16.eq)(bomChatterItems.bomId, bomRow.id)
+            )
+          ).orderBy((0, import_drizzle_orm16.desc)(bomChatterItems.createdAt), (0, import_drizzle_orm16.desc)(bomChatterItems.id)),
+          () => db.select({
+            id: auditLogs.id,
+            companyId: auditLogs.companyId,
+            userId: auditLogs.userId,
+            action: auditLogs.action,
+            entityType: auditLogs.entityType,
+            entityId: auditLogs.entityId,
+            summary: auditLogs.summary,
+            beforeJson: auditLogs.beforeJson,
+            afterJson: auditLogs.afterJson,
+            createdAt: auditLogs.createdAt,
+            authorName: users.displayName,
+            authorEmail: users.email
+          }).from(auditLogs).leftJoin(users, (0, import_drizzle_orm16.eq)(auditLogs.userId, users.id)).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(auditLogs.companyId, activeCompanyId),
+              (0, import_drizzle_orm16.eq)(auditLogs.entityType, "bom"),
+              (0, import_drizzle_orm16.or)(
+                (0, import_drizzle_orm16.eq)(auditLogs.entityId, bomRow.id),
+                (0, import_drizzle_orm16.inArray)(auditLogs.action, [
+                  "bulk_archive_boms",
+                  "bulk_unarchive_boms",
+                  "import_data_commit"
+                ])
+              )
+            )
+          ).orderBy((0, import_drizzle_orm16.desc)(auditLogs.createdAt), (0, import_drizzle_orm16.desc)(auditLogs.id)).limit(120)
+        ]);
+        const noteItems = [];
+        const attachmentItems = [];
+        const signedUrlResults = await Promise.allSettled(
+          chatterRows.map(async (row) => {
+            if (row.kind !== "attachment" || !row.filePath) return null;
+            const resSigned = await createBomAttachmentSignedUrl(
+              row.storageBucket || "bom-attachments",
+              row.filePath,
+              300
+            );
+            return { id: row.id, ...resSigned };
+          })
+        );
+        const signedMap = /* @__PURE__ */ new Map();
+        for (const r of signedUrlResults) {
+          if (r.status === "fulfilled" && r.value) {
+            signedMap.set(r.value.id, {
+              signedUrl: r.value.signedUrl,
+              expiresIn: r.value.expiresIn
+            });
+          }
+        }
+        for (const row of chatterRows) {
+          const authorName = row.authorName || row.authorEmail || "Pengguna";
+          const canDelete = canDeleteBomChatterItem(
+            { userId: actorUserId, canManageManufacturing: canManage },
+            { createdBy: row.createdBy }
+          );
+          if (row.kind === "attachment") {
+            const signed = signedMap.get(row.id) || null;
+            const safeUrl = signed && /^https?:\/\//i.test(signed.signedUrl) ? signed.signedUrl : null;
+            attachmentItems.push({
+              id: `att-${row.id}`,
+              dbId: row.id,
+              kind: "attachment",
+              action: "attachment",
+              authorName,
+              body: row.fileName || row.body || "Lampiran",
+              fileName: row.fileName,
+              mimeType: row.mimeType,
+              sizeBytes: row.sizeBytes,
+              signedUrl: safeUrl,
+              signedUrlExpiresIn: signed?.expiresIn ?? null,
+              createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+              canDelete,
+              changes: []
+            });
+          } else {
+            noteItems.push({
+              id: `note-${row.id}`,
+              dbId: row.id,
+              kind: "note",
+              action: "note",
+              authorName,
+              body: row.body,
+              createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+              canDelete,
+              changes: []
+            });
+          }
+        }
+        const logItems = [];
+        for (const row of auditRows) {
+          const formatted = formatBomAuditLogEntry(row, bomRow.id);
+          if (!formatted) continue;
+          logItems.push(formatted);
+        }
+        const items = [...noteItems, ...attachmentItems, ...logItems].sort((a, b) => {
+          const ta = new Date(a.createdAt).getTime();
+          const tb = new Date(b.createdAt).getTime();
+          return tb - ta;
+        });
+        res.setHeader("Cache-Control", "no-store");
+        return res.json({
+          items,
+          counts: {
+            notes: noteItems.length,
+            attachments: attachmentItems.length,
+            logs: logItems.length
+          },
+          maxAttachmentBytes: MAX_BOM_ATTACHMENT_BYTES,
+          canManageChatter: canManage
+        });
+      } catch (error) {
+        console.error("Get bom chatter error:", error);
+        return res.status(500).json({
+          code: "CHATTER_FETCH_FAILED",
+          messageKey: "err.bomChatter.fetchFailed",
+          error: "Gagal memuat riwayat chatter BoM."
+        });
+      }
+    })
+  );
+  app.post(
+    "/api/boms/:id/notes",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "view"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({
+            code: "INVALID_BOM_ID",
+            messageKey: "err.bomChatter.invalidBomId",
+            error: "ID BoM tidak valid."
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: "Konteks perusahaan aktif tidak ditemukan." });
+        }
+        const scope = getRequestScope2(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const bodyObj = req.body && typeof req.body === "object" ? req.body : {};
+        const validated = sanitizeChatterNoteBody(bodyObj.body);
+        if (!validated.ok) {
+          return res.status(400).json({
+            code: validated.code,
+            messageKey: validated.messageKey,
+            error: validated.error
+          });
+        }
+        const [bomRow] = await db.select({ id: boms.id, code: boms.code }).from(boms).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(boms.id, bomId),
+            (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+            (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.eq)(boms.companyId, activeCompanyId), (0, import_drizzle_orm16.eq)(boms.isShared, true))
+          )
+        ).limit(1);
+        if (!bomRow) {
+          return res.status(404).json({
+            code: "BOM_NOT_FOUND",
+            messageKey: "err.bomChatter.bomNotFound",
+            error: "BoM tidak ditemukan."
+          });
+        }
+        const [inserted] = await db.insert(bomChatterItems).values({
+          companyId: activeCompanyId,
+          bomId: bomRow.id,
+          kind: "note",
+          body: validated.text,
+          createdBy: actorUserId
+        }).returning();
+        return res.status(201).json({
+          item: {
+            id: `note-${inserted.id}`,
+            dbId: inserted.id,
+            kind: "note",
+            action: "note",
+            authorName: req.dbUser?.displayName || req.dbUser?.email || "Pengguna",
+            body: inserted.body,
+            createdAt: inserted.createdAt ? new Date(inserted.createdAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+            canDelete: true,
+            changes: []
+          }
+        });
+      } catch (error) {
+        console.error("Create bom note error:", error);
+        return res.status(500).json({
+          code: "NOTE_SAVE_FAILED",
+          messageKey: "err.bomChatter.noteSaveFailed",
+          error: "Gagal menyimpan catatan BoM."
+        });
+      }
+    })
+  );
+  app.delete(
+    "/api/boms/:id/notes/:noteId",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "view"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        const noteId = Number(req.params.noteId);
+        if (!Number.isInteger(bomId) || bomId <= 0 || !Number.isInteger(noteId) || noteId <= 0) {
+          return res.status(400).json({
+            code: "INVALID_BOM_ID",
+            messageKey: "err.bomChatter.invalidBomId",
+            error: "ID BoM atau catatan tidak valid."
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: "Konteks perusahaan aktif tidak ditemukan." });
+        }
+        const scope = getRequestScope2(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const canManage = canActorManageBomChatter(req);
+        const [existing] = await db.select().from(bomChatterItems).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(bomChatterItems.id, noteId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.bomId, bomId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.companyId, activeCompanyId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.kind, "note")
+          )
+        ).limit(1);
+        if (!existing) {
+          return res.status(404).json({
+            code: "NOTE_NOT_FOUND",
+            messageKey: "err.bomChatter.noteNotFound",
+            error: "Catatan BoM tidak ditemukan."
+          });
+        }
+        if (!canDeleteBomChatterItem(
+          { userId: actorUserId, canManageManufacturing: canManage },
+          { createdBy: existing.createdBy }
+        )) {
+          return res.status(403).json({
+            code: "DELETE_FORBIDDEN",
+            messageKey: "err.bomChatter.deleteForbidden",
+            error: "Hanya pembuat catatan atau manajer manufaktur yang dapat menghapus catatan ini."
+          });
+        }
+        await db.delete(bomChatterItems).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(bomChatterItems.id, noteId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.bomId, bomId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.companyId, activeCompanyId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.kind, "note")
+          )
+        );
+        await writeAuditLog(db, {
+          companyId: activeCompanyId,
+          userId: actorUserId,
+          action: "delete_bom_note",
+          entityType: "bom",
+          entityId: bomId,
+          summary: `Menghapus catatan pada BoM`,
+          beforeJson: JSON.stringify({
+            preview: String(existing.body || "").slice(0, 140)
+          })
+        });
+        return res.json({ ok: true });
+      } catch (error) {
+        console.error("Delete bom note error:", error);
+        return res.status(500).json({
+          code: "NOTE_DELETE_FAILED",
+          messageKey: "err.bomChatter.noteDeleteFailed",
+          error: "Gagal menghapus catatan BoM."
+        });
+      }
+    })
+  );
+  app.post(
+    "/api/boms/:id/attachments",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "view"),
+    import_express5.default.raw({
+      type: ["application/pdf", "image/png", "image/jpeg", "image/webp", "application/octet-stream"],
+      limit: "4.2mb"
+    }),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({
+            code: "INVALID_BOM_ID",
+            messageKey: "err.bomChatter.invalidBomId",
+            error: "ID BoM tidak valid."
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: "Konteks perusahaan aktif tidak ditemukan." });
+        }
+        const scope = getRequestScope2(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const [bomRow] = await db.select({ id: boms.id, code: boms.code }).from(boms).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(boms.id, bomId),
+            (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+            (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.eq)(boms.companyId, activeCompanyId), (0, import_drizzle_orm16.eq)(boms.isShared, true))
+          )
+        ).limit(1);
+        if (!bomRow) {
+          return res.status(404).json({
+            code: "BOM_NOT_FOUND",
+            messageKey: "err.bomChatter.bomNotFound",
+            error: "BoM tidak ditemukan."
+          });
+        }
+        const fileBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const declaredMime = String(req.headers["content-type"] || "");
+        const rawFileName = String(req.headers["x-file-name"] || req.query.fileName || "lampiran");
+        const safeName = sanitizeAttachmentFileName(rawFileName, "bin");
+        const uploaded = await uploadBomAttachmentToSupabase(
+          activeCompanyId,
+          bomRow.id,
+          fileBuffer,
+          safeName,
+          declaredMime
+        );
+        const [inserted] = await db.insert(bomChatterItems).values({
+          companyId: activeCompanyId,
+          bomId: bomRow.id,
+          kind: "attachment",
+          body: uploaded.fileName,
+          fileName: uploaded.fileName,
+          storageBucket: uploaded.bucket,
+          filePath: uploaded.objectPath,
+          mimeType: uploaded.mimeType,
+          sizeBytes: uploaded.fileSize,
+          createdBy: actorUserId
+        }).returning();
+        let signedUrl = null;
+        let signedUrlExpiresIn = null;
+        try {
+          const signed = await createBomAttachmentSignedUrl(uploaded.bucket, uploaded.objectPath, 300);
+          signedUrl = /^https?:\/\//i.test(signed.signedUrl) ? signed.signedUrl : null;
+          signedUrlExpiresIn = signed.expiresIn;
+        } catch {
+        }
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(201).json({
+          item: {
+            id: `att-${inserted.id}`,
+            dbId: inserted.id,
+            kind: "attachment",
+            action: "attachment",
+            authorName: req.dbUser?.displayName || req.dbUser?.email || "Pengguna",
+            body: inserted.fileName || "Lampiran",
+            fileName: inserted.fileName,
+            mimeType: inserted.mimeType,
+            sizeBytes: inserted.sizeBytes,
+            signedUrl,
+            signedUrlExpiresIn,
+            createdAt: inserted.createdAt ? new Date(inserted.createdAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+            canDelete: true,
+            changes: []
+          }
+        });
+      } catch (error) {
+        if (error instanceof StorageUploadError) {
+          const messageKey = error.code === "FILE_TOO_LARGE" ? "err.bomChatter.fileTooLarge" : error.code === "UNSUPPORTED_RECEIPT_TYPE" ? "err.bomChatter.fileTypeInvalid" : error.code === "EMPTY_FILE" ? "err.bomChatter.fileEmpty" : "err.bomChatter.uploadFailed";
+          return res.status(error.status).json({
+            code: error.code,
+            messageKey,
+            error: error.message
+          });
+        }
+        console.error("Upload bom attachment error:", error);
+        return res.status(500).json({
+          code: "ATTACHMENT_UPLOAD_FAILED",
+          messageKey: "err.bomChatter.uploadFailed",
+          error: "Gagal mengunggah lampiran BoM."
+        });
+      }
+    })
+  );
+  app.delete(
+    "/api/boms/:id/attachments/:attId",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "view"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        const attId = Number(req.params.attId);
+        if (!Number.isInteger(bomId) || bomId <= 0 || !Number.isInteger(attId) || attId <= 0) {
+          return res.status(400).json({
+            code: "INVALID_BOM_ID",
+            messageKey: "err.bomChatter.invalidBomId",
+            error: "ID BoM atau lampiran tidak valid."
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: "Konteks perusahaan aktif tidak ditemukan." });
+        }
+        const scope = getRequestScope2(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const canManage = canActorManageBomChatter(req);
+        const [existing] = await db.select().from(bomChatterItems).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(bomChatterItems.id, attId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.bomId, bomId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.companyId, activeCompanyId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.kind, "attachment")
+          )
+        ).limit(1);
+        if (!existing) {
+          return res.status(404).json({
+            code: "ATTACHMENT_NOT_FOUND",
+            messageKey: "err.bomChatter.attachmentNotFound",
+            error: "Lampiran BoM tidak ditemukan."
+          });
+        }
+        if (!canDeleteBomChatterItem(
+          { userId: actorUserId, canManageManufacturing: canManage },
+          { createdBy: existing.createdBy }
+        )) {
+          return res.status(403).json({
+            code: "DELETE_FORBIDDEN",
+            messageKey: "err.bomChatter.deleteForbidden",
+            error: "Hanya pengunggah atau manajer manufaktur yang dapat menghapus lampiran ini."
+          });
+        }
+        await db.delete(bomChatterItems).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(bomChatterItems.id, attId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.bomId, bomId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.companyId, activeCompanyId),
+            (0, import_drizzle_orm16.eq)(bomChatterItems.kind, "attachment")
+          )
+        );
+        if (existing.filePath) {
+          await deleteBomAttachmentFromSupabase(
+            existing.storageBucket || "bom-attachments",
+            existing.filePath
+          );
+        }
+        await writeAuditLog(db, {
+          companyId: activeCompanyId,
+          userId: actorUserId,
+          action: "delete_bom_attachment",
+          entityType: "bom",
+          entityId: bomId,
+          summary: `Menghapus lampiran ${existing.fileName || "file"} dari BoM`,
+          beforeJson: JSON.stringify({
+            fileName: existing.fileName,
+            mimeType: existing.mimeType,
+            sizeBytes: existing.sizeBytes
+          })
+        });
+        return res.json({ ok: true });
+      } catch (error) {
+        console.error("Delete bom attachment error:", error);
+        return res.status(500).json({
+          code: "ATTACHMENT_DELETE_FAILED",
+          messageKey: "err.bomChatter.attachmentDeleteFailed",
+          error: "Gagal menghapus lampiran BoM."
+        });
       }
     })
   );
@@ -42219,7 +43094,7 @@ async function generateTemplateTestPdf(documentType, ctx, draftInput, requestedD
 
 // src/server/import/routes.ts
 var import_node_crypto5 = __toESM(require("node:crypto"), 1);
-var import_express5 = __toESM(require("express"), 1);
+var import_express6 = __toESM(require("express"), 1);
 init_db();
 
 // src/server/import/service.ts
@@ -44144,7 +45019,7 @@ function getActorContext(req) {
   };
 }
 function createImportRouter() {
-  const router = (0, import_express5.Router)();
+  const router = (0, import_express6.Router)();
   const importPerm = requirePermission("settings", "import_data");
   router.get(
     "/:entity/template",
@@ -44167,7 +45042,7 @@ function createImportRouter() {
     requireAuth,
     requireCompanyContext(),
     importPerm,
-    import_express5.default.json({ limit: "8mb" }),
+    import_express6.default.json({ limit: "8mb" }),
     async (req, res) => {
       try {
         const entity = parseEntityParam(String(req.params.entity || ""));
@@ -44379,9 +45254,9 @@ if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
   import_dotenv.default.config();
 }
 function createApiApp() {
-  const app = (0, import_express6.default)();
+  const app = (0, import_express7.default)();
   app.set("trust proxy", 1);
-  const defaultJsonParser = import_express6.default.json({ limit: "2mb" });
+  const defaultJsonParser = import_express7.default.json({ limit: "2mb" });
   app.use((req, res, next) => {
     if (/^\/api\/import\/(partners?|products?)\/parse-file\/?$/.test(req.path)) {
       return next();
@@ -44774,7 +45649,7 @@ function createApiApp() {
     requireAuth,
     requireAdmin,
     (req, res, next) => {
-      import_express6.default.raw({ type: () => true, limit: 2 * 1024 * 1024 })(req, res, (err) => {
+      import_express7.default.raw({ type: () => true, limit: 2 * 1024 * 1024 })(req, res, (err) => {
         if (err) {
           const e = err;
           if (e?.type === "entity.too.large" || e?.status === 413) {

@@ -605,6 +605,19 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     // Ignore if information_schema check isn't readable
   }
 
+  let hasMissingBomChatter = false;
+  try {
+    const chatterRes = await pool.query<{ exists: boolean; has_idx: boolean }>(
+      `SELECT
+         (to_regclass('public.bom_chatter_items') IS NOT NULL) AS exists,
+         (to_regclass('public.idx_bom_chatter_company_bom_created') IS NOT NULL) AS has_idx`
+    );
+    const row = chatterRes.rows[0];
+    hasMissingBomChatter = !row?.exists || !row?.has_idx;
+  } catch {
+    // Ignore if information_schema check isn't readable
+  }
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -631,7 +644,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingDecimalTaxRate &&
     !hasMissingImportInfra &&
     !hasMissingProductsIsActive &&
-    !hasMissingBomsExternalId
+    !hasMissingBomsExternalId &&
+    !hasMissingBomChatter
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -925,6 +939,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlBomsExternalId);
     }
+    if (hasMissingBomChatter) {
+      const sqlBomChatter = await readMigrationSqlFile('035_bom_chatter.sql');
+      if (!sqlBomChatter) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 035_bom_chatter.sql belum diterapkan di database. Jalankan src/db/migrations/035_bom_chatter.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlBomChatter);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -978,9 +1003,11 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                                                     ? 'Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda.'
                                                     : hasMissingProductsIsActive
                                                       ? 'Migrasi Arsip Produk (033) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda.'
-                                                      : hasMissingBomsExternalId
-                                                        ? 'Migrasi External ID BoM (034) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/034_boms_external_id.sql pada SQL Editor Supabase Anda.'
-                                                        : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
+                                                        : hasMissingBomsExternalId
+                                                          ? 'Migrasi External ID BoM (034) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/034_boms_external_id.sql pada SQL Editor Supabase Anda.'
+                                                          : hasMissingBomChatter
+                                                            ? 'Migrasi Chatter BoM (035) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/035_bom_chatter.sql pada SQL Editor Supabase Anda.'
+                                                            : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -1686,6 +1713,7 @@ const FAST_PROBE_TABLES = Array.from(
     'repair_orders',
     'repair_order_lines',
     'repair_messages',
+    'bom_chatter_items',
   ])
 );
 
@@ -1711,6 +1739,7 @@ async function runFastSchemaProbe(): Promise<{
     repair_ready: boolean;
     products_archive_ready: boolean;
     boms_external_id_ready: boolean;
+    bom_chatter_ready: boolean;
   }>(
     `SELECT
        (
@@ -1863,7 +1892,11 @@ async function runFastSchemaProbe(): Promise<{
            WHERE n.nspname = 'public' AND c.relname = 'boms'
              AND a.attname = 'external_id' AND a.attnum > 0 AND NOT a.attisdropped
          )
-       ) AS boms_external_id_ready`,
+       ) AS boms_external_id_ready,
+       (
+         to_regclass('public.bom_chatter_items') IS NOT NULL AND
+         to_regclass('public.idx_bom_chatter_company_bom_created') IS NOT NULL
+       ) AS bom_chatter_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -1876,7 +1909,8 @@ async function runFastSchemaProbe(): Promise<{
       Boolean(row?.expense_reports_ready) &&
       Boolean(row?.repair_ready) &&
       Boolean(row?.products_archive_ready) &&
-      Boolean(row?.boms_external_id_ready),
+      Boolean(row?.boms_external_id_ready) &&
+      Boolean(row?.bom_chatter_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready),

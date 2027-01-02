@@ -3,8 +3,10 @@ import { and, asc, desc, eq, ilike, inArray, ne, notInArray, or, sql, type SQL }
 import { db, runDbTasks } from '../db/index.ts';
 import { writeAuditLog } from '../db/companies.ts';
 import {
+  auditLogs,
   bomByproducts,
   bomChangeLog,
+  bomChatterItems,
   bomLines,
   bomOperations,
   boms,
@@ -39,6 +41,7 @@ import {
   stockLots,
   stockMoves,
   stockScraps,
+  users,
   vendorReturnLines,
 } from '../db/schema.ts';
 import {
@@ -61,6 +64,14 @@ import {
   BOM_DOSAGE_FORM_OPTIONS,
   BOM_TEMPLATE_HEADERS,
 } from './import/normalize.ts';
+import {
+  MAX_BOM_ATTACHMENT_BYTES,
+  StorageUploadError,
+  createBomAttachmentSignedUrl,
+  deleteBomAttachmentFromSupabase,
+  sanitizeAttachmentFileName,
+  uploadBomAttachmentToSupabase,
+} from '../lib/supabaseStorage.ts';
 
 // ============================================================================
 // CONSTANTS & FEATURE FLAG (Default: OFF until staging verified)
@@ -1698,6 +1709,212 @@ async function collectProductReferenceHits(
   return hits;
 }
 
+// ============================================================================
+// BoM CHATTER PURE HELPERS (SANITIZATION, DELETE AUTH, AUDIT FORMATTER)
+// ============================================================================
+
+export const BOM_CHATTER_NOTE_MAX_LEN = 2000;
+
+export interface BomChatterChangeEntry {
+  fieldName: string;
+  oldValue: string;
+  newValue: string;
+  summary: string;
+}
+
+export interface BomChatterFeedItem {
+  id: string;
+  dbId: number;
+  kind: 'note' | 'attachment' | 'audit';
+  action: string;
+  authorName: string;
+  body: string;
+  fileName?: string | null;
+  mimeType?: string | null;
+  sizeBytes?: number | null;
+  signedUrl?: string | null;
+  signedUrlExpiresIn?: number | null;
+  createdAt: string;
+  canDelete: boolean;
+  changes: BomChatterChangeEntry[];
+}
+
+export function sanitizeChatterNoteBody(
+  raw: unknown
+):
+  | { ok: true; text: string }
+  | { ok: false; code: string; messageKey: string; error: string } {
+  const input = typeof raw === 'string' ? raw : '';
+  // Remove script/style blocks completely, strip all HTML tags, and strip control chars except \n and \t
+  const withoutScripts = input
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?>[\s\S]*?<\/style>/gi, ' ');
+  const withoutTags = withoutScripts.replace(/<[^>]*>/g, '');
+  const withoutControls = withoutTags
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  const normalized = withoutControls
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/\n{4,}/g, '\n\n\n')
+    .trim();
+
+  if (!normalized) {
+    return {
+      ok: false,
+      code: 'NOTE_EMPTY',
+      messageKey: 'err.bomChatter.noteEmpty',
+      error: 'Isi catatan tidak boleh kosong.',
+    };
+  }
+  if (normalized.length > BOM_CHATTER_NOTE_MAX_LEN) {
+    return {
+      ok: false,
+      code: 'NOTE_TOO_LONG',
+      messageKey: 'err.bomChatter.noteTooLong',
+      error: `Catatan maksimal ${BOM_CHATTER_NOTE_MAX_LEN} karakter.`,
+    };
+  }
+  return { ok: true, text: normalized };
+}
+
+export function canActorManageBomChatter(req: AuthRequest): boolean {
+  if (req.dbUser?.role === 'admin' || req.activeCompany?.role === 'admin') {
+    return true;
+  }
+  return (
+    hasCompanyPermission(req, { module: 'manufacturing', action: 'create_mo' }) ||
+    hasCompanyPermission(req, { module: 'manufacturing', action: 'validate_mo' }) ||
+    hasCompanyPermission(req, { module: 'manufacturing', action: 'cancel_mo' })
+  );
+}
+
+export function canDeleteBomChatterItem(
+  actor: { userId: number; canManageManufacturing: boolean },
+  item: { createdBy: number | null }
+): boolean {
+  if (actor.canManageManufacturing) return true;
+  if (item.createdBy !== null && item.createdBy === actor.userId) return true;
+  return false;
+}
+
+function safeJsonParse(raw?: string | null): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function formatBomAuditLogEntry(
+  row: {
+    id: number;
+    action: string;
+    entityId: number | null;
+    summary: string;
+    beforeJson: string | null;
+    afterJson: string | null;
+    createdAt: Date | string | null;
+    authorName?: string | null;
+    authorEmail?: string | null;
+  },
+  targetBomId: number
+): BomChatterFeedItem | null {
+  const afterObj = safeJsonParse(row.afterJson);
+  const beforeObj = safeJsonParse(row.beforeJson);
+
+  // Filter bulk/import entries so only logs affecting targetBomId are included
+  if (row.action === 'bulk_archive_boms' || row.action === 'bulk_unarchive_boms') {
+    const ids = Array.isArray(afterObj?.sampleIds)
+      ? (afterObj!.sampleIds as unknown[]).map(Number)
+      : [];
+    if (row.entityId !== targetBomId && !ids.includes(targetBomId)) return null;
+  } else if (row.action === 'import_data_commit') {
+    const touched = Array.isArray(afterObj?.touchedIds)
+      ? (afterObj!.touchedIds as unknown[]).map(Number)
+      : [];
+    if (!touched.includes(targetBomId)) return null;
+  } else if (row.entityId !== targetBomId) {
+    return null;
+  }
+
+  const changes: BomChatterChangeEntry[] = [];
+  if (row.action === 'update_bom' && Array.isArray(afterObj?.changes)) {
+    for (const c of afterObj!.changes) {
+      if (!c || typeof c !== 'object') continue;
+      const co = c as Record<string, unknown>;
+      changes.push({
+        fieldName: String(co.fieldName || 'Field'),
+        oldValue: String(co.oldValue ?? '—'),
+        newValue: String(co.newValue ?? '—'),
+        summary: String(co.summary || ''),
+      });
+    }
+  } else if (row.action === 'duplicate_bom' && afterObj) {
+    changes.push({
+      fieldName: 'Duplicate',
+      oldValue: String(beforeObj?.sourceCode || '—'),
+      newValue: String(afterObj.code || afterObj.newCode || 'Draft'),
+      summary: `Salinan dari ${String(beforeObj?.sourceCode || 'BoM')} -> ${String(afterObj.code || afterObj.newCode || 'Draft')}`,
+    });
+  } else if (row.action === 'bulk_archive_boms') {
+    changes.push({
+      fieldName: 'Status',
+      oldValue: 'Active',
+      newValue: 'Archived',
+      summary: 'Status BoM: Active -> Archived',
+    });
+  } else if (row.action === 'bulk_unarchive_boms') {
+    changes.push({
+      fieldName: 'Status',
+      oldValue: 'Archived',
+      newValue: 'Active',
+      summary: 'Status BoM: Archived -> Active',
+    });
+  } else if (row.action === 'activate_bom_version') {
+    changes.push({
+      fieldName: 'Version Status',
+      oldValue: 'Draft / Inactive',
+      newValue: 'Active',
+      summary: 'Versi BoM diaktifkan',
+    });
+  } else if (row.action === 'create_bom_version' && afterObj) {
+    changes.push({
+      fieldName: 'Version',
+      oldValue: String(beforeObj?.version || '—'),
+      newValue: String(afterObj.version || afterObj.code || 'New Version'),
+      summary: row.summary,
+    });
+  } else if (row.action === 'import_data_commit' && afterObj) {
+    const batchCode = String(afterObj.batchCode || '');
+    const source = String(afterObj.externalSource || 'Odoo');
+    changes.push({
+      fieldName: 'Import',
+      oldValue: source,
+      newValue: batchCode || 'Imported',
+      summary: batchCode ? `Diimpor dari ${source} (${batchCode})` : row.summary,
+    });
+  }
+
+  return {
+    id: `audit-${row.id}`,
+    dbId: row.id,
+    kind: 'audit',
+    action: row.action,
+    authorName: row.authorName || row.authorEmail || 'Sistem',
+    body: row.summary,
+    createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : new Date().toISOString(),
+    canDelete: false,
+    changes,
+  };
+}
+
 export function registerPaginatedListRoutes(app: express.Express) {
   // GET /api/products?q=&category=&ownership=&tracking=&canSell=&canPurchase=&archived=&limit=80&offset=0&source=inventory
   app.get(
@@ -2576,6 +2793,20 @@ export function registerPaginatedListRoutes(app: express.Express) {
           if (blocked.length > 0) {
             return { ok: false as const, blocked };
           }
+          // Collect chatter attachment Storage paths before cascade delete
+          const attachmentFiles = await tx
+            .select({
+              storageBucket: bomChatterItems.storageBucket,
+              filePath: bomChatterItems.filePath,
+            })
+            .from(bomChatterItems)
+            .where(
+              and(
+                inArray(bomChatterItems.bomId, ids),
+                eq(bomChatterItems.kind, 'attachment'),
+                ...(req.activeCompanyId ? [eq(bomChatterItems.companyId, req.activeCompanyId)] : [])
+              )
+            );
           await tx.delete(bomLines).where(inArray(bomLines.bomId, ids));
           const deleted = await tx
             .delete(boms)
@@ -2587,7 +2818,7 @@ export function registerPaginatedListRoutes(app: express.Express) {
               )
             )
             .returning({ id: boms.id, code: boms.code });
-          return { ok: true as const, deleted };
+          return { ok: true as const, deleted, attachmentFiles };
         });
 
         if (!result.ok) {
@@ -2596,6 +2827,20 @@ export function registerPaginatedListRoutes(app: express.Express) {
             error: formatBomDeleteBlockedMessage(result.blocked),
             blockedBoms: result.blocked,
           });
+        }
+
+        // Best-effort cleanup of deleted BoMs' private Storage attachments after commit
+        if (result.attachmentFiles.length > 0) {
+          await Promise.allSettled(
+            result.attachmentFiles
+              .filter((f) => Boolean(f.filePath))
+              .map((f) =>
+                deleteBomAttachmentFromSupabase(
+                  f.storageBucket || 'bom-attachments',
+                  String(f.filePath)
+                )
+              )
+          );
         }
 
         await writeAuditLog(db, {
@@ -3067,6 +3312,633 @@ export function registerPaginatedListRoutes(app: express.Express) {
       } catch (error) {
         console.error('Update bom error:', error);
         return res.status(500).json({ error: 'Gagal menyimpan perubahan BoM.' });
+      }
+    })
+  );
+
+  // ==========================================================================
+  // BoM CHATTER (TIMELINE AUDIT LOGS + NOTES + PRIVATE ATTACHMENTS)
+  // ==========================================================================
+
+  // GET /api/boms/:id/chatter
+  app.get(
+    '/api/boms/:id/chatter',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'view'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({
+            code: 'INVALID_BOM_ID',
+            messageKey: 'err.bomChatter.invalidBomId',
+            error: 'ID BoM tidak valid.',
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: 'Konteks perusahaan aktif tidak ditemukan.' });
+        }
+        const scope = getRequestScope(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const canManage = canActorManageBomChatter(req);
+
+        const [bomRow] = await db
+          .select({ id: boms.id, code: boms.code, companyId: boms.companyId })
+          .from(boms)
+          .where(
+            and(
+              eq(boms.id, bomId),
+              eq(boms.userId, scope.workspaceUserId),
+              or(eq(boms.companyId, activeCompanyId), eq(boms.isShared, true))!
+            )
+          )
+          .limit(1);
+
+        if (!bomRow) {
+          return res.status(404).json({
+            code: 'BOM_NOT_FOUND',
+            messageKey: 'err.bomChatter.bomNotFound',
+            error: 'BoM tidak ditemukan.',
+          });
+        }
+
+        const [chatterRows, auditRows] = await runDbTasks([
+          () =>
+            db
+              .select({
+                id: bomChatterItems.id,
+                companyId: bomChatterItems.companyId,
+                bomId: bomChatterItems.bomId,
+                kind: bomChatterItems.kind,
+                body: bomChatterItems.body,
+                fileName: bomChatterItems.fileName,
+                storageBucket: bomChatterItems.storageBucket,
+                filePath: bomChatterItems.filePath,
+                mimeType: bomChatterItems.mimeType,
+                sizeBytes: bomChatterItems.sizeBytes,
+                createdBy: bomChatterItems.createdBy,
+                createdAt: bomChatterItems.createdAt,
+                authorName: users.displayName,
+                authorEmail: users.email,
+              })
+              .from(bomChatterItems)
+              .leftJoin(users, eq(bomChatterItems.createdBy, users.id))
+              .where(
+                and(
+                  eq(bomChatterItems.companyId, activeCompanyId),
+                  eq(bomChatterItems.bomId, bomRow.id)
+                )
+              )
+              .orderBy(desc(bomChatterItems.createdAt), desc(bomChatterItems.id)),
+          () =>
+            db
+              .select({
+                id: auditLogs.id,
+                companyId: auditLogs.companyId,
+                userId: auditLogs.userId,
+                action: auditLogs.action,
+                entityType: auditLogs.entityType,
+                entityId: auditLogs.entityId,
+                summary: auditLogs.summary,
+                beforeJson: auditLogs.beforeJson,
+                afterJson: auditLogs.afterJson,
+                createdAt: auditLogs.createdAt,
+                authorName: users.displayName,
+                authorEmail: users.email,
+              })
+              .from(auditLogs)
+              .leftJoin(users, eq(auditLogs.userId, users.id))
+              .where(
+                and(
+                  eq(auditLogs.companyId, activeCompanyId),
+                  eq(auditLogs.entityType, 'bom'),
+                  or(
+                    eq(auditLogs.entityId, bomRow.id),
+                    inArray(auditLogs.action, [
+                      'bulk_archive_boms',
+                      'bulk_unarchive_boms',
+                      'import_data_commit',
+                    ])
+                  )!
+                )
+              )
+              .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
+              .limit(120),
+        ]);
+
+        const noteItems: BomChatterFeedItem[] = [];
+        const attachmentItems: BomChatterFeedItem[] = [];
+
+        const signedUrlResults = await Promise.allSettled(
+          chatterRows.map(async (row) => {
+            if (row.kind !== 'attachment' || !row.filePath) return null;
+            const resSigned = await createBomAttachmentSignedUrl(
+              row.storageBucket || 'bom-attachments',
+              row.filePath,
+              300
+            );
+            return { id: row.id, ...resSigned };
+          })
+        );
+        const signedMap = new Map<number, { signedUrl: string; expiresIn: number }>();
+        for (const r of signedUrlResults) {
+          if (r.status === 'fulfilled' && r.value) {
+            signedMap.set(r.value.id, {
+              signedUrl: r.value.signedUrl,
+              expiresIn: r.value.expiresIn,
+            });
+          }
+        }
+
+        for (const row of chatterRows) {
+          const authorName = row.authorName || row.authorEmail || 'Pengguna';
+          const canDelete = canDeleteBomChatterItem(
+            { userId: actorUserId, canManageManufacturing: canManage },
+            { createdBy: row.createdBy }
+          );
+          if (row.kind === 'attachment') {
+            const signed = signedMap.get(row.id) || null;
+            const safeUrl =
+              signed && /^https?:\/\//i.test(signed.signedUrl) ? signed.signedUrl : null;
+            attachmentItems.push({
+              id: `att-${row.id}`,
+              dbId: row.id,
+              kind: 'attachment',
+              action: 'attachment',
+              authorName,
+              body: row.fileName || row.body || 'Lampiran',
+              fileName: row.fileName,
+              mimeType: row.mimeType,
+              sizeBytes: row.sizeBytes,
+              signedUrl: safeUrl,
+              signedUrlExpiresIn: signed?.expiresIn ?? null,
+              createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : new Date().toISOString(),
+              canDelete,
+              changes: [],
+            });
+          } else {
+            noteItems.push({
+              id: `note-${row.id}`,
+              dbId: row.id,
+              kind: 'note',
+              action: 'note',
+              authorName,
+              body: row.body,
+              createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : new Date().toISOString(),
+              canDelete,
+              changes: [],
+            });
+          }
+        }
+
+        const logItems: BomChatterFeedItem[] = [];
+        for (const row of auditRows) {
+          const formatted = formatBomAuditLogEntry(row, bomRow.id);
+          if (!formatted) continue;
+          logItems.push(formatted);
+        }
+
+        const items = [...noteItems, ...attachmentItems, ...logItems].sort((a, b) => {
+          const ta = new Date(a.createdAt).getTime();
+          const tb = new Date(b.createdAt).getTime();
+          return tb - ta;
+        });
+
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json({
+          items,
+          counts: {
+            notes: noteItems.length,
+            attachments: attachmentItems.length,
+            logs: logItems.length,
+          },
+          maxAttachmentBytes: MAX_BOM_ATTACHMENT_BYTES,
+          canManageChatter: canManage,
+        });
+      } catch (error) {
+        console.error('Get bom chatter error:', error);
+        return res.status(500).json({
+          code: 'CHATTER_FETCH_FAILED',
+          messageKey: 'err.bomChatter.fetchFailed',
+          error: 'Gagal memuat riwayat chatter BoM.',
+        });
+      }
+    })
+  );
+
+  // POST /api/boms/:id/notes
+  app.post(
+    '/api/boms/:id/notes',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'view'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({
+            code: 'INVALID_BOM_ID',
+            messageKey: 'err.bomChatter.invalidBomId',
+            error: 'ID BoM tidak valid.',
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: 'Konteks perusahaan aktif tidak ditemukan.' });
+        }
+        const scope = getRequestScope(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const bodyObj = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+        const validated = sanitizeChatterNoteBody(bodyObj.body);
+        if (!validated.ok) {
+          return res.status(400).json({
+            code: validated.code,
+            messageKey: validated.messageKey,
+            error: validated.error,
+          });
+        }
+
+        const [bomRow] = await db
+          .select({ id: boms.id, code: boms.code })
+          .from(boms)
+          .where(
+            and(
+              eq(boms.id, bomId),
+              eq(boms.userId, scope.workspaceUserId),
+              or(eq(boms.companyId, activeCompanyId), eq(boms.isShared, true))!
+            )
+          )
+          .limit(1);
+
+        if (!bomRow) {
+          return res.status(404).json({
+            code: 'BOM_NOT_FOUND',
+            messageKey: 'err.bomChatter.bomNotFound',
+            error: 'BoM tidak ditemukan.',
+          });
+        }
+
+        const [inserted] = await db
+          .insert(bomChatterItems)
+          .values({
+            companyId: activeCompanyId,
+            bomId: bomRow.id,
+            kind: 'note',
+            body: validated.text,
+            createdBy: actorUserId,
+          })
+          .returning();
+
+        return res.status(201).json({
+          item: {
+            id: `note-${inserted.id}`,
+            dbId: inserted.id,
+            kind: 'note',
+            action: 'note',
+            authorName: req.dbUser?.displayName || req.dbUser?.email || 'Pengguna',
+            body: inserted.body,
+            createdAt: inserted.createdAt ? new Date(inserted.createdAt).toISOString() : new Date().toISOString(),
+            canDelete: true,
+            changes: [],
+          },
+        });
+      } catch (error) {
+        console.error('Create bom note error:', error);
+        return res.status(500).json({
+          code: 'NOTE_SAVE_FAILED',
+          messageKey: 'err.bomChatter.noteSaveFailed',
+          error: 'Gagal menyimpan catatan BoM.',
+        });
+      }
+    })
+  );
+
+  // DELETE /api/boms/:id/notes/:noteId
+  app.delete(
+    '/api/boms/:id/notes/:noteId',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'view'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const bomId = Number(req.params.id);
+        const noteId = Number(req.params.noteId);
+        if (!Number.isInteger(bomId) || bomId <= 0 || !Number.isInteger(noteId) || noteId <= 0) {
+          return res.status(400).json({
+            code: 'INVALID_BOM_ID',
+            messageKey: 'err.bomChatter.invalidBomId',
+            error: 'ID BoM atau catatan tidak valid.',
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: 'Konteks perusahaan aktif tidak ditemukan.' });
+        }
+        const scope = getRequestScope(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const canManage = canActorManageBomChatter(req);
+
+        const [existing] = await db
+          .select()
+          .from(bomChatterItems)
+          .where(
+            and(
+              eq(bomChatterItems.id, noteId),
+              eq(bomChatterItems.bomId, bomId),
+              eq(bomChatterItems.companyId, activeCompanyId),
+              eq(bomChatterItems.kind, 'note')
+            )
+          )
+          .limit(1);
+
+        if (!existing) {
+          return res.status(404).json({
+            code: 'NOTE_NOT_FOUND',
+            messageKey: 'err.bomChatter.noteNotFound',
+            error: 'Catatan BoM tidak ditemukan.',
+          });
+        }
+
+        if (
+          !canDeleteBomChatterItem(
+            { userId: actorUserId, canManageManufacturing: canManage },
+            { createdBy: existing.createdBy }
+          )
+        ) {
+          return res.status(403).json({
+            code: 'DELETE_FORBIDDEN',
+            messageKey: 'err.bomChatter.deleteForbidden',
+            error: 'Hanya pembuat catatan atau manajer manufaktur yang dapat menghapus catatan ini.',
+          });
+        }
+
+        await db
+          .delete(bomChatterItems)
+          .where(
+            and(
+              eq(bomChatterItems.id, noteId),
+              eq(bomChatterItems.bomId, bomId),
+              eq(bomChatterItems.companyId, activeCompanyId),
+              eq(bomChatterItems.kind, 'note')
+            )
+          );
+
+        await writeAuditLog(db, {
+          companyId: activeCompanyId,
+          userId: actorUserId,
+          action: 'delete_bom_note',
+          entityType: 'bom',
+          entityId: bomId,
+          summary: `Menghapus catatan pada BoM`,
+          beforeJson: JSON.stringify({
+            preview: String(existing.body || '').slice(0, 140),
+          }),
+        });
+
+        return res.json({ ok: true });
+      } catch (error) {
+        console.error('Delete bom note error:', error);
+        return res.status(500).json({
+          code: 'NOTE_DELETE_FAILED',
+          messageKey: 'err.bomChatter.noteDeleteFailed',
+          error: 'Gagal menghapus catatan BoM.',
+        });
+      }
+    })
+  );
+
+  // POST /api/boms/:id/attachments
+  app.post(
+    '/api/boms/:id/attachments',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'view'),
+    express.raw({
+      type: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'application/octet-stream'],
+      limit: '4.2mb',
+    }),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({
+            code: 'INVALID_BOM_ID',
+            messageKey: 'err.bomChatter.invalidBomId',
+            error: 'ID BoM tidak valid.',
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: 'Konteks perusahaan aktif tidak ditemukan.' });
+        }
+        const scope = getRequestScope(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+
+        const [bomRow] = await db
+          .select({ id: boms.id, code: boms.code })
+          .from(boms)
+          .where(
+            and(
+              eq(boms.id, bomId),
+              eq(boms.userId, scope.workspaceUserId),
+              or(eq(boms.companyId, activeCompanyId), eq(boms.isShared, true))!
+            )
+          )
+          .limit(1);
+
+        if (!bomRow) {
+          return res.status(404).json({
+            code: 'BOM_NOT_FOUND',
+            messageKey: 'err.bomChatter.bomNotFound',
+            error: 'BoM tidak ditemukan.',
+          });
+        }
+
+        const fileBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const declaredMime = String(req.headers['content-type'] || '');
+        const rawFileName = String(req.headers['x-file-name'] || req.query.fileName || 'lampiran');
+        const safeName = sanitizeAttachmentFileName(rawFileName, 'bin');
+
+        const uploaded = await uploadBomAttachmentToSupabase(
+          activeCompanyId,
+          bomRow.id,
+          fileBuffer,
+          safeName,
+          declaredMime
+        );
+
+        const [inserted] = await db
+          .insert(bomChatterItems)
+          .values({
+            companyId: activeCompanyId,
+            bomId: bomRow.id,
+            kind: 'attachment',
+            body: uploaded.fileName,
+            fileName: uploaded.fileName,
+            storageBucket: uploaded.bucket,
+            filePath: uploaded.objectPath,
+            mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.fileSize,
+            createdBy: actorUserId,
+          })
+          .returning();
+
+        let signedUrl: string | null = null;
+        let signedUrlExpiresIn: number | null = null;
+        try {
+          const signed = await createBomAttachmentSignedUrl(uploaded.bucket, uploaded.objectPath, 300);
+          signedUrl = /^https?:\/\//i.test(signed.signedUrl) ? signed.signedUrl : null;
+          signedUrlExpiresIn = signed.expiresIn;
+        } catch {
+          // Return metadata even if immediate signed URL fails
+        }
+
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(201).json({
+          item: {
+            id: `att-${inserted.id}`,
+            dbId: inserted.id,
+            kind: 'attachment',
+            action: 'attachment',
+            authorName: req.dbUser?.displayName || req.dbUser?.email || 'Pengguna',
+            body: inserted.fileName || 'Lampiran',
+            fileName: inserted.fileName,
+            mimeType: inserted.mimeType,
+            sizeBytes: inserted.sizeBytes,
+            signedUrl,
+            signedUrlExpiresIn,
+            createdAt: inserted.createdAt ? new Date(inserted.createdAt).toISOString() : new Date().toISOString(),
+            canDelete: true,
+            changes: [],
+          },
+        });
+      } catch (error) {
+        if (error instanceof StorageUploadError) {
+          const messageKey =
+            error.code === 'FILE_TOO_LARGE'
+              ? 'err.bomChatter.fileTooLarge'
+              : error.code === 'UNSUPPORTED_RECEIPT_TYPE'
+                ? 'err.bomChatter.fileTypeInvalid'
+                : error.code === 'EMPTY_FILE'
+                  ? 'err.bomChatter.fileEmpty'
+                  : 'err.bomChatter.uploadFailed';
+          return res.status(error.status).json({
+            code: error.code,
+            messageKey,
+            error: error.message,
+          });
+        }
+        console.error('Upload bom attachment error:', error);
+        return res.status(500).json({
+          code: 'ATTACHMENT_UPLOAD_FAILED',
+          messageKey: 'err.bomChatter.uploadFailed',
+          error: 'Gagal mengunggah lampiran BoM.',
+        });
+      }
+    })
+  );
+
+  // DELETE /api/boms/:id/attachments/:attId
+  app.delete(
+    '/api/boms/:id/attachments/:attId',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'view'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const bomId = Number(req.params.id);
+        const attId = Number(req.params.attId);
+        if (!Number.isInteger(bomId) || bomId <= 0 || !Number.isInteger(attId) || attId <= 0) {
+          return res.status(400).json({
+            code: 'INVALID_BOM_ID',
+            messageKey: 'err.bomChatter.invalidBomId',
+            error: 'ID BoM atau lampiran tidak valid.',
+          });
+        }
+        const activeCompanyId = req.activeCompanyId;
+        if (!activeCompanyId) {
+          return res.status(400).json({ error: 'Konteks perusahaan aktif tidak ditemukan.' });
+        }
+        const scope = getRequestScope(req);
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const canManage = canActorManageBomChatter(req);
+
+        const [existing] = await db
+          .select()
+          .from(bomChatterItems)
+          .where(
+            and(
+              eq(bomChatterItems.id, attId),
+              eq(bomChatterItems.bomId, bomId),
+              eq(bomChatterItems.companyId, activeCompanyId),
+              eq(bomChatterItems.kind, 'attachment')
+            )
+          )
+          .limit(1);
+
+        if (!existing) {
+          return res.status(404).json({
+            code: 'ATTACHMENT_NOT_FOUND',
+            messageKey: 'err.bomChatter.attachmentNotFound',
+            error: 'Lampiran BoM tidak ditemukan.',
+          });
+        }
+
+        if (
+          !canDeleteBomChatterItem(
+            { userId: actorUserId, canManageManufacturing: canManage },
+            { createdBy: existing.createdBy }
+          )
+        ) {
+          return res.status(403).json({
+            code: 'DELETE_FORBIDDEN',
+            messageKey: 'err.bomChatter.deleteForbidden',
+            error: 'Hanya pengunggah atau manajer manufaktur yang dapat menghapus lampiran ini.',
+          });
+        }
+
+        await db
+          .delete(bomChatterItems)
+          .where(
+            and(
+              eq(bomChatterItems.id, attId),
+              eq(bomChatterItems.bomId, bomId),
+              eq(bomChatterItems.companyId, activeCompanyId),
+              eq(bomChatterItems.kind, 'attachment')
+            )
+          );
+
+        if (existing.filePath) {
+          await deleteBomAttachmentFromSupabase(
+            existing.storageBucket || 'bom-attachments',
+            existing.filePath
+          );
+        }
+
+        await writeAuditLog(db, {
+          companyId: activeCompanyId,
+          userId: actorUserId,
+          action: 'delete_bom_attachment',
+          entityType: 'bom',
+          entityId: bomId,
+          summary: `Menghapus lampiran ${existing.fileName || 'file'} dari BoM`,
+          beforeJson: JSON.stringify({
+            fileName: existing.fileName,
+            mimeType: existing.mimeType,
+            sizeBytes: existing.sizeBytes,
+          }),
+        });
+
+        return res.json({ ok: true });
+      } catch (error) {
+        console.error('Delete bom attachment error:', error);
+        return res.status(500).json({
+          code: 'ATTACHMENT_DELETE_FAILED',
+          messageKey: 'err.bomChatter.attachmentDeleteFailed',
+          error: 'Gagal menghapus lampiran BoM.',
+        });
       }
     })
   );

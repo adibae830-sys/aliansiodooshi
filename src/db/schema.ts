@@ -457,6 +457,25 @@ export const bomChangeLog = pgTable('bom_change_log', {
   summary: text('summary'),
 });
 
+export const bomChatterItems = pgTable('bom_chatter_items', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  bomId: integer('bom_id')
+    .references(() => boms.id, { onDelete: 'cascade' })
+    .notNull(),
+  kind: text('kind').notNull().default('note'), // 'note' | 'attachment'
+  body: text('body').notNull().default(''),
+  fileName: text('file_name'),
+  storageBucket: text('storage_bucket').default('bom-attachments'),
+  filePath: text('file_path'),
+  mimeType: text('mime_type'),
+  sizeBytes: integer('size_bytes'),
+  createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const stockScraps = pgTable('stock_scraps', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
