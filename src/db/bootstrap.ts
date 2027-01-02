@@ -540,6 +540,52 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     }
   }
 
+  let hasMissingLookupIndexes = false;
+  try {
+    const idxRes = await pool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_indexes
+         WHERE schemaname = 'public' AND indexname = 'idx_products_sku_lower_pat'
+       ) AS exists`
+    );
+    hasMissingLookupIndexes = !idxRes.rows[0]?.exists;
+  } catch {
+    // Ignore if pg_indexes isn't readable
+  }
+
+  let hasMissingDecimalTaxRate = false;
+  try {
+    const taxRes = await pool.query<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name IN ('sales_order_lines', 'invoice_lines')
+         AND column_name = 'tax_rate'
+         AND data_type = 'numeric'`
+    );
+    if (Number(taxRes.rows[0]?.cnt || 0) < 2) {
+      hasMissingDecimalTaxRate = true;
+    }
+  } catch {
+    // Ignore if information_schema check isn't readable
+  }
+
+  let hasMissingProductsIsActive = false;
+  try {
+    const activeRes = await pool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'products'
+           AND column_name = 'is_active'
+       ) AS exists`
+    );
+    hasMissingProductsIsActive = !activeRes.rows[0]?.exists;
+  } catch {
+    // Ignore if information_schema check isn't readable
+  }
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -562,7 +608,10 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingExpenseReports &&
     !hasMissingRepair &&
     !hasMissingRepairParity &&
-    !hasMissingImportInfra
+    !hasMissingLookupIndexes &&
+    !hasMissingDecimalTaxRate &&
+    !hasMissingImportInfra &&
+    !hasMissingProductsIsActive
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -801,6 +850,28 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlRepairParity);
     }
+    if (hasMissingLookupIndexes) {
+      const sqlLookupIdx = await readMigrationSqlFile('030_lookup_trgm_indexes.sql');
+      if (!sqlLookupIdx) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 030_lookup_trgm_indexes.sql belum diterapkan di database. Jalankan src/db/migrations/030_lookup_trgm_indexes.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlLookupIdx);
+    }
+    if (hasMissingDecimalTaxRate) {
+      const sqlDecimalTax = await readMigrationSqlFile('031_decimal_tax_rate.sql');
+      if (!sqlDecimalTax) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 031_decimal_tax_rate.sql belum diterapkan di database. Jalankan src/db/migrations/031_decimal_tax_rate.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlDecimalTax);
+    }
     if (hasMissingImportInfra) {
       const sqlImportInfra = await readMigrationSqlFile('032_import_infrastructure.sql');
       if (!sqlImportInfra) {
@@ -811,6 +882,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
         return;
       }
       await pool.query(sqlImportInfra);
+    }
+    if (hasMissingProductsIsActive) {
+      const sqlProductsIsActive = await readMigrationSqlFile('033_products_is_active.sql');
+      if (!sqlProductsIsActive) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 033_products_is_active.sql belum diterapkan di database. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlProductsIsActive);
     }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -857,9 +939,15 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                                             ? 'Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda.'
                                             : hasMissingRepairParity
                                               ? 'Migrasi Paritas Repair Odoo (029) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda.'
-                                              : hasMissingImportInfra
-                                                ? 'Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda.'
-                                                : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
+                                              : hasMissingLookupIndexes
+                                                ? 'Migrasi Indeks Lookup (030) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/030_lookup_trgm_indexes.sql pada SQL Editor Supabase Anda.'
+                                                : hasMissingDecimalTaxRate
+                                                  ? 'Migrasi Tarif Pajak Desimal (031) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/031_decimal_tax_rate.sql pada SQL Editor Supabase Anda.'
+                                                  : hasMissingImportInfra
+                                                    ? 'Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda.'
+                                                    : hasMissingProductsIsActive
+                                                      ? 'Migrasi Arsip Produk (033) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda.'
+                                                      : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -1588,6 +1676,7 @@ async function runFastSchemaProbe(): Promise<{
     expense_attachments_private_ready: boolean;
     expense_reports_ready: boolean;
     repair_ready: boolean;
+    products_archive_ready: boolean;
   }>(
     `SELECT
        (
@@ -1703,7 +1792,27 @@ async function runFastSchemaProbe(): Promise<{
            WHERE n.nspname = 'public' AND c.relname = 'company_settings'
              AND a.attname = 'repair_require_qc' AND a.attnum > 0 AND NOT a.attisdropped
          )
-       ) AS repair_ready`,
+       ) AS repair_ready,
+       (
+         to_regclass('public.idx_products_sku_lower_pat') IS NOT NULL AND
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'sales_order_lines'
+             AND column_name = 'tax_rate' AND data_type = 'numeric'
+         ) AND
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'invoice_lines'
+             AND column_name = 'tax_rate' AND data_type = 'numeric'
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'products'
+             AND a.attname = 'is_active' AND a.attnum > 0 AND NOT a.attisdropped
+         )
+       ) AS products_archive_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -1714,7 +1823,8 @@ async function runFastSchemaProbe(): Promise<{
       (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT &&
       Boolean(row?.expense_attachments_private_ready) &&
       Boolean(row?.expense_reports_ready) &&
-      Boolean(row?.repair_ready),
+      Boolean(row?.repair_ready) &&
+      Boolean(row?.products_archive_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready),

@@ -96,6 +96,7 @@ export function normalizeLegacyProduct(
     ownerCompanyId: null,
     createsRepairOrder: false,
     defaultSalesTaxId: null,
+    isActive: true,
     externalSource: null,
     externalId: null,
   };

@@ -346,6 +346,7 @@ var init_schema = __esm({
       expenseAccount: (0, import_pg_core.text)("expense_account"),
       efakturCode: (0, import_pg_core.text)("efaktur_code").notNull().default("000000 - Barang"),
       isFavorite: (0, import_pg_core.boolean)("is_favorite").notNull().default(false),
+      isActive: (0, import_pg_core.boolean)("is_active").notNull().default(true),
       externalSource: (0, import_pg_core.text)("external_source"),
       externalId: (0, import_pg_core.text)("external_id"),
       createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
@@ -2517,7 +2518,47 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
     } catch {
     }
   }
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses && !hasNonNullableExpensePublicUrl && !hasMissingExpenseReports && !hasMissingRepair && !hasMissingRepairParity && !hasMissingImportInfra) {
+  let hasMissingLookupIndexes = false;
+  try {
+    const idxRes = await pool.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_indexes
+         WHERE schemaname = 'public' AND indexname = 'idx_products_sku_lower_pat'
+       ) AS exists`
+    );
+    hasMissingLookupIndexes = !idxRes.rows[0]?.exists;
+  } catch {
+  }
+  let hasMissingDecimalTaxRate = false;
+  try {
+    const taxRes = await pool.query(
+      `SELECT COUNT(*)::text AS cnt
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name IN ('sales_order_lines', 'invoice_lines')
+         AND column_name = 'tax_rate'
+         AND data_type = 'numeric'`
+    );
+    if (Number(taxRes.rows[0]?.cnt || 0) < 2) {
+      hasMissingDecimalTaxRate = true;
+    }
+  } catch {
+  }
+  let hasMissingProductsIsActive = false;
+  try {
+    const activeRes = await pool.query(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'products'
+           AND column_name = 'is_active'
+       ) AS exists`
+    );
+    hasMissingProductsIsActive = !activeRes.rows[0]?.exists;
+  } catch {
+  }
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses && !hasNonNullableExpensePublicUrl && !hasMissingExpenseReports && !hasMissingRepair && !hasMissingRepairParity && !hasMissingLookupIndexes && !hasMissingDecimalTaxRate && !hasMissingImportInfra && !hasMissingProductsIsActive) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -2733,6 +2774,26 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlRepairParity);
     }
+    if (hasMissingLookupIndexes) {
+      const sqlLookupIdx = await readMigrationSqlFile("030_lookup_trgm_indexes.sql");
+      if (!sqlLookupIdx) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 030_lookup_trgm_indexes.sql belum diterapkan di database. Jalankan src/db/migrations/030_lookup_trgm_indexes.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlLookupIdx);
+    }
+    if (hasMissingDecimalTaxRate) {
+      const sqlDecimalTax = await readMigrationSqlFile("031_decimal_tax_rate.sql");
+      if (!sqlDecimalTax) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 031_decimal_tax_rate.sql belum diterapkan di database. Jalankan src/db/migrations/031_decimal_tax_rate.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlDecimalTax);
+    }
     if (hasMissingImportInfra) {
       const sqlImportInfra = await readMigrationSqlFile("032_import_infrastructure.sql");
       if (!sqlImportInfra) {
@@ -2743,12 +2804,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlImportInfra);
     }
+    if (hasMissingProductsIsActive) {
+      const sqlProductsIsActive = await readMigrationSqlFile("033_products_is_active.sql");
+      if (!sqlProductsIsActive) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 033_products_is_active.sql belum diterapkan di database. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlProductsIsActive);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : hasNonNullableExpensePublicUrl ? "Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda." : hasMissingExpenseReports ? "Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda." : hasMissingRepair ? "Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda." : hasMissingRepairParity ? "Migrasi Paritas Repair Odoo (029) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda." : hasMissingImportInfra ? "Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : hasNonNullableExpensePublicUrl ? "Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda." : hasMissingExpenseReports ? "Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda." : hasMissingRepair ? "Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda." : hasMissingRepairParity ? "Migrasi Paritas Repair Odoo (029) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda." : hasMissingLookupIndexes ? "Migrasi Indeks Lookup (030) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/030_lookup_trgm_indexes.sql pada SQL Editor Supabase Anda." : hasMissingDecimalTaxRate ? "Migrasi Tarif Pajak Desimal (031) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/031_decimal_tax_rate.sql pada SQL Editor Supabase Anda." : hasMissingImportInfra ? "Migrasi Infrastruktur Impor (032) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/032_import_infrastructure.sql pada SQL Editor Supabase Anda." : hasMissingProductsIsActive ? "Migrasi Arsip Produk (033) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/033_products_is_active.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -3430,13 +3501,33 @@ async function runFastSchemaProbe() {
            WHERE n.nspname = 'public' AND c.relname = 'company_settings'
              AND a.attname = 'repair_require_qc' AND a.attnum > 0 AND NOT a.attisdropped
          )
-       ) AS repair_ready`,
+       ) AS repair_ready,
+       (
+         to_regclass('public.idx_products_sku_lower_pat') IS NOT NULL AND
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'sales_order_lines'
+             AND column_name = 'tax_rate' AND data_type = 'numeric'
+         ) AND
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'invoice_lines'
+             AND column_name = 'tax_rate' AND data_type = 'numeric'
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'products'
+             AND a.attname = 'is_active' AND a.attnum > 0 AND NOT a.attisdropped
+         )
+       ) AS products_archive_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
   return {
     allTablesPresent: (row?.table_count ?? 0) === FAST_PROBE_TABLES.length,
-    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT && (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT && Boolean(row?.expense_attachments_private_ready) && Boolean(row?.expense_reports_ready) && Boolean(row?.repair_ready),
+    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT && (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT && Boolean(row?.expense_attachments_private_ready) && Boolean(row?.expense_reports_ready) && Boolean(row?.repair_ready) && Boolean(row?.products_archive_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready)
@@ -5676,6 +5767,7 @@ function normalizeLegacyProduct(row) {
     ownerCompanyId: null,
     createsRepairOrder: false,
     defaultSalesTaxId: null,
+    isActive: true,
     externalSource: null,
     externalId: null
   };
@@ -17677,12 +17769,13 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
             () => db.select().from(products).where(
               hasScope ? (0, import_drizzle_orm13.and)(
                 (0, import_drizzle_orm13.eq)(products.userId, userId),
+                (0, import_drizzle_orm13.eq)(products.isActive, true),
                 (0, import_drizzle_orm13.or)(
                   inScope(products.companyId),
                   (0, import_drizzle_orm13.eq)(products.isShared, true),
                   (0, import_drizzle_orm13.isNull)(products.companyId)
                 )
-              ) : (0, import_drizzle_orm13.eq)(products.userId, userId)
+              ) : (0, import_drizzle_orm13.and)((0, import_drizzle_orm13.eq)(products.userId, userId), (0, import_drizzle_orm13.eq)(products.isActive, true))
             ).orderBy((0, import_drizzle_orm13.desc)(products.id))
           ) : Promise.resolve([]),
           // 2: stockLots
@@ -18745,7 +18838,8 @@ async function updateProduct(userId, productId, input) {
       incomeAccount: input.incomeAccount !== void 0 ? input.incomeAccount?.trim() || null : existing.incomeAccount,
       expenseAccount: input.expenseAccount !== void 0 ? input.expenseAccount?.trim() || null : existing.expenseAccount,
       efakturCode: input.efakturCode !== void 0 ? input.efakturCode?.trim() || "000000 - Barang" : existing.efakturCode,
-      isFavorite: input.isFavorite !== void 0 ? Boolean(input.isFavorite) : existing.isFavorite
+      isFavorite: input.isFavorite !== void 0 ? Boolean(input.isFavorite) : existing.isFavorite,
+      ...input.isActive !== void 0 ? { isActive: Boolean(input.isActive) } : {}
     };
     const [updated] = mcReady ? await db.update(products).set(productPatch).where((0, import_drizzle_orm13.and)((0, import_drizzle_orm13.eq)(products.id, productId), (0, import_drizzle_orm13.eq)(products.userId, userId))).returning() : (await db.update(products).set(productPatch).where((0, import_drizzle_orm13.and)((0, import_drizzle_orm13.eq)(products.id, productId), (0, import_drizzle_orm13.eq)(products.userId, userId))).returning(LEGACY_PRODUCT_COLS)).map(normalizeLegacyProduct);
     const metaPatch = {
@@ -31327,16 +31421,19 @@ function createLookupRouter() {
         }
         if (params.ids.length > 0) {
           conditions.push((0, import_drizzle_orm15.inArray)(products.id, params.ids));
-        } else if (params.q.length >= 1) {
-          const escaped = escapeLikePattern(params.q);
-          const contains = `%${escaped}%`;
-          conditions.push(
-            (0, import_drizzle_orm15.or)(
-              (0, import_drizzle_orm15.ilike)(products.name, contains),
-              (0, import_drizzle_orm15.ilike)(products.sku, contains),
-              (0, import_drizzle_orm15.ilike)(products.barcode, contains)
-            )
-          );
+        } else {
+          conditions.push((0, import_drizzle_orm15.eq)(products.isActive, true));
+          if (params.q.length >= 1) {
+            const escaped = escapeLikePattern(params.q);
+            const contains = `%${escaped}%`;
+            conditions.push(
+              (0, import_drizzle_orm15.or)(
+                (0, import_drizzle_orm15.ilike)(products.name, contains),
+                (0, import_drizzle_orm15.ilike)(products.sku, contains),
+                (0, import_drizzle_orm15.ilike)(products.barcode, contains)
+              )
+            );
+          }
         }
         const whereClause = (0, import_drizzle_orm15.and)(...conditions);
         const selectFields = {
@@ -31698,10 +31795,12 @@ function createLookupRouter() {
 // src/server/workspaceLite.ts
 var import_drizzle_orm16 = require("drizzle-orm");
 init_db();
+init_companies();
 init_schema();
 var WORKSPACE_PAGE_SIZE_DEFAULT = 30;
 var WORKSPACE_PAGE_SIZE_OPTIONS = [30, 50, 100];
 var WORKSPACE_MAX_PAGE_SIZE = 100;
+var PRODUCT_BULK_MAX_IDS = 5e3;
 var WORKSPACE_MAX_OFFSET = 5e5;
 var WORKSPACE_MAX_QUERY_LEN = 100;
 var WORKSPACE_SHELL_TABLES = [
@@ -31729,6 +31828,7 @@ function shouldUseWorkspaceShell(queryMode, env = process.env) {
   return mode === "shell" && isWorkspaceLiteModeEnabled(env);
 }
 var VALID_PRODUCT_CATEGORIES = /* @__PURE__ */ new Set(["finished_good", "raw_material", "packaging"]);
+var VALID_PRODUCT_OWNERSHIPS = /* @__PURE__ */ new Set(["factory", "client_consigned", "trading_owned"]);
 var VALID_PARTNER_TYPES2 = /* @__PURE__ */ new Set(["client", "customer", "supplier", "both", "trading_company"]);
 var VALID_STOCK_STATUSES = /* @__PURE__ */ new Set([
   "quarantine",
@@ -31739,9 +31839,28 @@ var VALID_STOCK_STATUSES = /* @__PURE__ */ new Set([
 ]);
 var VALID_QC_STATUSES = /* @__PURE__ */ new Set(["pending", "passed", "failed", "conditional", "quarantine"]);
 function parseBoolParam2(raw) {
+  if (typeof raw === "boolean") return raw;
   if (typeof raw !== "string") return false;
   const v = raw.trim().toLowerCase();
   return v === "1" || v === "true";
+}
+function parseOptionalBoolParam(raw) {
+  if (raw === void 0 || raw === null || raw === "") return null;
+  if (typeof raw === "boolean") return raw;
+  if (typeof raw !== "string") return null;
+  const v = raw.trim().toLowerCase();
+  if (v === "1" || v === "true") return true;
+  if (v === "0" || v === "false") return false;
+  return null;
+}
+function parseCsvEnumParam(raw, allowed) {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const part of raw.split(",")) {
+    const val = part.trim().toLowerCase();
+    if (allowed.has(val)) seen.add(val);
+  }
+  return Array.from(seen);
 }
 function normalizePageLimit(raw) {
   if (raw === void 0 || raw === null || raw === "") return WORKSPACE_PAGE_SIZE_DEFAULT;
@@ -31758,8 +31877,21 @@ function parseListPaginationParams(query) {
   const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.min(WORKSPACE_MAX_OFFSET, Math.trunc(rawOffset)) : 0;
   const includeZero = parseBoolParam2(query.includeZero) || parseBoolParam2(query.showZero);
   const activeOnly = parseBoolParam2(query.activeOnly);
-  const rawCategory = typeof query.category === "string" ? query.category.trim().toLowerCase() : "";
-  const category = VALID_PRODUCT_CATEGORIES.has(rawCategory) ? rawCategory : "";
+  const categories = parseCsvEnumParam(query.category, VALID_PRODUCT_CATEGORIES);
+  const category = categories[0] ?? "";
+  const ownerships = parseCsvEnumParam(query.ownership, VALID_PRODUCT_OWNERSHIPS);
+  const ownership = ownerships[0] ?? "";
+  const rawTracking = typeof query.tracking === "string" ? query.tracking.trim().toLowerCase() : "";
+  const tracking = rawTracking === "lot" || rawTracking === "tracked" ? "lot" : rawTracking === "none" || rawTracking === "untracked" ? "none" : "";
+  const canSell = parseOptionalBoolParam(query.canSell);
+  const canPurchase = parseOptionalBoolParam(query.canPurchase);
+  let archivedMode = "active";
+  const rawArchived = typeof query.archived === "string" ? query.archived.trim().toLowerCase() : typeof query.archived === "boolean" ? String(query.archived) : "";
+  if (rawArchived === "all" || parseBoolParam2(query.includeArchived)) {
+    archivedMode = "all";
+  } else if (rawArchived === "1" || rawArchived === "true" || rawArchived === "only") {
+    archivedMode = "archived";
+  }
   const rawType = typeof query.type === "string" ? query.type.trim().toLowerCase() : "";
   const partnerType = VALID_PARTNER_TYPES2.has(rawType) ? rawType : "";
   const rawProdId = Number(query.productId);
@@ -31778,6 +31910,13 @@ function parseListPaginationParams(query) {
     includeZero,
     activeOnly,
     category,
+    categories,
+    ownership,
+    ownerships,
+    tracking,
+    canSell,
+    canPurchase,
+    archivedMode,
     partnerType,
     productId,
     location,
@@ -31785,6 +31924,41 @@ function parseListPaginationParams(query) {
     qcStatus,
     sort
   };
+}
+function evaluateProductDeleteBlockedItems(targetProducts, referenceHits) {
+  const refsByProduct = /* @__PURE__ */ new Map();
+  for (const hit of referenceHits) {
+    if (!Number.isInteger(hit.productId) || hit.productId <= 0 || !hit.docLabel) continue;
+    let set = refsByProduct.get(hit.productId);
+    if (!set) {
+      set = /* @__PURE__ */ new Set();
+      refsByProduct.set(hit.productId, set);
+    }
+    set.add(hit.docLabel);
+  }
+  const blocked = [];
+  for (const p of targetProducts) {
+    const used = refsByProduct.get(p.id);
+    if (used && used.size > 0) {
+      blocked.push({
+        productId: p.id,
+        sku: p.sku,
+        name: p.name,
+        usedBy: Array.from(used)
+      });
+    }
+  }
+  return blocked;
+}
+function formatProductDeleteBlockedMessage(blocked) {
+  if (blocked.length === 0) return "";
+  if (blocked.length === 1) {
+    const item = blocked[0];
+    return `Produk [${item.sku}] ${item.name} tidak dapat dihapus karena masih digunakan di: ${item.usedBy.join(", ")}. Gunakan fitur Arsipkan sebagai gantinya.`;
+  }
+  const preview = blocked.slice(0, 5).map((item) => `[${item.sku}] ${item.name} (${item.usedBy.join(", ")})`).join("; ");
+  const extra = blocked.length > 5 ? ` dan ${blocked.length - 5} produk lainnya` : "";
+  return `${blocked.length} produk tidak dapat dihapus karena masih digunakan di transaksi/dokumen: ${preview}${extra}. Gunakan fitur Arsipkan sebagai gantinya.`;
 }
 function buildPaginatedResponse(rows, total, limit, offset, extra) {
   return {
@@ -31842,6 +32016,7 @@ async function getWorkspaceShellCounts(workspaceUserId, scopeCompanyIds) {
     () => db.select({ count: import_drizzle_orm16.sql`count(*)::int` }).from(products).where(
       (0, import_drizzle_orm16.and)(
         (0, import_drizzle_orm16.eq)(products.userId, workspaceUserId),
+        (0, import_drizzle_orm16.eq)(products.isActive, true),
         (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, companyIds), (0, import_drizzle_orm16.eq)(products.isShared, true))
       )
     ),
@@ -31926,6 +32101,116 @@ async function getWorkspaceShellCounts(workspaceUserId, scopeCompanyIds) {
     repairOpen: Number(results[9][0]?.count ?? 0)
   };
 }
+function buildProductsFilterConditions(scope, params) {
+  const conditions = [
+    (0, import_drizzle_orm16.eq)(products.userId, scope.workspaceUserId),
+    (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(products.isShared, true))
+  ];
+  if (params.archivedMode === "active") {
+    conditions.push((0, import_drizzle_orm16.eq)(products.isActive, true));
+  } else if (params.archivedMode === "archived") {
+    conditions.push((0, import_drizzle_orm16.eq)(products.isActive, false));
+  }
+  if (params.categories.length === 1) {
+    conditions.push((0, import_drizzle_orm16.eq)(products.category, params.categories[0]));
+  } else if (params.categories.length > 1) {
+    conditions.push((0, import_drizzle_orm16.inArray)(products.category, params.categories));
+  }
+  if (params.ownerships.length === 1) {
+    conditions.push((0, import_drizzle_orm16.eq)(products.ownership, params.ownerships[0]));
+  } else if (params.ownerships.length > 1) {
+    conditions.push((0, import_drizzle_orm16.inArray)(products.ownership, params.ownerships));
+  }
+  if (params.tracking === "lot") {
+    conditions.push((0, import_drizzle_orm16.eq)(products.requiresLot, true));
+  } else if (params.tracking === "none") {
+    conditions.push((0, import_drizzle_orm16.eq)(products.requiresLot, false));
+  }
+  if (params.canSell !== null) {
+    conditions.push((0, import_drizzle_orm16.eq)(products.canSell, params.canSell));
+  }
+  if (params.canPurchase !== null) {
+    conditions.push((0, import_drizzle_orm16.eq)(products.canPurchase, params.canPurchase));
+  }
+  if (params.q.length >= 1) {
+    const contains = `%${escapeLikePattern(params.q)}%`;
+    conditions.push(
+      (0, import_drizzle_orm16.or)(
+        (0, import_drizzle_orm16.ilike)(products.name, contains),
+        (0, import_drizzle_orm16.ilike)(products.sku, contains),
+        (0, import_drizzle_orm16.ilike)(products.barcode, contains)
+      )
+    );
+  }
+  return conditions;
+}
+async function resolveTargetProductsForBulkAction(scope, body) {
+  const selectAll = Boolean(body.selectAll);
+  const scopeWhere = (0, import_drizzle_orm16.and)(
+    (0, import_drizzle_orm16.eq)(products.userId, scope.workspaceUserId),
+    (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(products.isShared, true))
+  );
+  if (selectAll) {
+    const rawFilters = body.filters && typeof body.filters === "object" ? body.filters : {};
+    const params = parseListPaginationParams(rawFilters);
+    const whereClause = (0, import_drizzle_orm16.and)(...buildProductsFilterConditions(scope, params));
+    return db.select({ id: products.id, sku: products.sku, name: products.name }).from(products).where(whereClause).limit(PRODUCT_BULK_MAX_IDS);
+  }
+  const rawIds = Array.isArray(body.productIds) ? body.productIds : [];
+  const ids = Array.from(
+    new Set(
+      rawIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0).slice(0, PRODUCT_BULK_MAX_IDS)
+    )
+  );
+  if (ids.length === 0) return [];
+  return db.select({ id: products.id, sku: products.sku, name: products.name }).from(products).where((0, import_drizzle_orm16.and)(scopeWhere, (0, import_drizzle_orm16.inArray)(products.id, ids)));
+}
+async function collectProductReferenceHits(tx, productIds) {
+  if (productIds.length === 0) return [];
+  const hits = [];
+  const checkRefs = [
+    { docLabel: "BoM", query: () => tx.select({ productId: boms.productId }).from(boms).where((0, import_drizzle_orm16.inArray)(boms.productId, productIds)).groupBy(boms.productId) },
+    { docLabel: "BoM", query: () => tx.select({ productId: bomLines.componentId }).from(bomLines).where((0, import_drizzle_orm16.inArray)(bomLines.componentId, productIds)).groupBy(bomLines.componentId) },
+    { docLabel: "BoM", query: () => tx.select({ productId: bomByproducts.productId }).from(bomByproducts).where((0, import_drizzle_orm16.inArray)(bomByproducts.productId, productIds)).groupBy(bomByproducts.productId) },
+    { docLabel: "Stok Lot", query: () => tx.select({ productId: stockLots.productId }).from(stockLots).where((0, import_drizzle_orm16.inArray)(stockLots.productId, productIds)).groupBy(stockLots.productId) },
+    { docLabel: "Pergerakan Stok", query: () => tx.select({ productId: stockMoves.productId }).from(stockMoves).where((0, import_drizzle_orm16.inArray)(stockMoves.productId, productIds)).groupBy(stockMoves.productId) },
+    { docLabel: "Scrap", query: () => tx.select({ productId: stockScraps.productId }).from(stockScraps).where((0, import_drizzle_orm16.inArray)(stockScraps.productId, productIds)).groupBy(stockScraps.productId) },
+    { docLabel: "Unbuild", query: () => tx.select({ productId: moUnbuilds.productId }).from(moUnbuilds).where((0, import_drizzle_orm16.inArray)(moUnbuilds.productId, productIds)).groupBy(moUnbuilds.productId) },
+    { docLabel: "Reorder Rule", query: () => tx.select({ productId: reorderRules.productId }).from(reorderRules).where((0, import_drizzle_orm16.inArray)(reorderRules.productId, productIds)).groupBy(reorderRules.productId) },
+    { docLabel: "Sales Order", query: () => tx.select({ productId: salesOrders.productId }).from(salesOrders).where((0, import_drizzle_orm16.inArray)(salesOrders.productId, productIds)).groupBy(salesOrders.productId) },
+    { docLabel: "Sales Order", query: () => tx.select({ productId: salesOrderLines.productId }).from(salesOrderLines).where((0, import_drizzle_orm16.inArray)(salesOrderLines.productId, productIds)).groupBy(salesOrderLines.productId) },
+    { docLabel: "Delivery Instruction", query: () => tx.select({ productId: deliveryInstructionLines.productId }).from(deliveryInstructionLines).where((0, import_drizzle_orm16.inArray)(deliveryInstructionLines.productId, productIds)).groupBy(deliveryInstructionLines.productId) },
+    { docLabel: "Internal DO", query: () => tx.select({ productId: internalWarehouseDoLines.productId }).from(internalWarehouseDoLines).where((0, import_drizzle_orm16.inArray)(internalWarehouseDoLines.productId, productIds)).groupBy(internalWarehouseDoLines.productId) },
+    { docLabel: "Delivery Order", query: () => tx.select({ productId: customerDeliveryOrderLines.productId }).from(customerDeliveryOrderLines).where((0, import_drizzle_orm16.inArray)(customerDeliveryOrderLines.productId, productIds)).groupBy(customerDeliveryOrderLines.productId) },
+    { docLabel: "Manufacturing Order", query: () => tx.select({ productId: manufacturingOrders.productId }).from(manufacturingOrders).where((0, import_drizzle_orm16.inArray)(manufacturingOrders.productId, productIds)).groupBy(manufacturingOrders.productId) },
+    { docLabel: "Manufacturing Order", query: () => tx.select({ productId: moMaterialMoves.componentId }).from(moMaterialMoves).where((0, import_drizzle_orm16.inArray)(moMaterialMoves.componentId, productIds)).groupBy(moMaterialMoves.componentId) },
+    { docLabel: "Component Picking", query: () => tx.select({ productId: componentPickingLines.componentId }).from(componentPickingLines).where((0, import_drizzle_orm16.inArray)(componentPickingLines.componentId, productIds)).groupBy(componentPickingLines.componentId) },
+    { docLabel: "FG Receipt", query: () => tx.select({ productId: fgReceiptTransfers.productId }).from(fgReceiptTransfers).where((0, import_drizzle_orm16.inArray)(fgReceiptTransfers.productId, productIds)).groupBy(fgReceiptTransfers.productId) },
+    { docLabel: "Material Return", query: () => tx.select({ productId: materialReturnLines.componentId }).from(materialReturnLines).where((0, import_drizzle_orm16.inArray)(materialReturnLines.componentId, productIds)).groupBy(materialReturnLines.componentId) },
+    { docLabel: "Purchase Request", query: () => tx.select({ productId: purchaseRequests.componentId }).from(purchaseRequests).where((0, import_drizzle_orm16.inArray)(purchaseRequests.componentId, productIds)).groupBy(purchaseRequests.componentId) },
+    { docLabel: "Purchase Order", query: () => tx.select({ productId: purchaseOrders.productId }).from(purchaseOrders).where((0, import_drizzle_orm16.inArray)(purchaseOrders.productId, productIds)).groupBy(purchaseOrders.productId) },
+    { docLabel: "Purchase Order", query: () => tx.select({ productId: purchaseOrderLines.productId }).from(purchaseOrderLines).where((0, import_drizzle_orm16.inArray)(purchaseOrderLines.productId, productIds)).groupBy(purchaseOrderLines.productId) },
+    { docLabel: "Client Material Receipt", query: () => tx.select({ productId: clientMaterialReceipts.productId }).from(clientMaterialReceipts).where((0, import_drizzle_orm16.inArray)(clientMaterialReceipts.productId, productIds)).groupBy(clientMaterialReceipts.productId) },
+    { docLabel: "Goods Receipt", query: () => tx.select({ productId: goodsReceiptLines.productId }).from(goodsReceiptLines).where((0, import_drizzle_orm16.inArray)(goodsReceiptLines.productId, productIds)).groupBy(goodsReceiptLines.productId) },
+    { docLabel: "QC Inspection", query: () => tx.select({ productId: qcInspections.productId }).from(qcInspections).where((0, import_drizzle_orm16.inArray)(qcInspections.productId, productIds)).groupBy(qcInspections.productId) },
+    { docLabel: "QC Sorting", query: () => tx.select({ productId: qcSortingRecords.productId }).from(qcSortingRecords).where((0, import_drizzle_orm16.inArray)(qcSortingRecords.productId, productIds)).groupBy(qcSortingRecords.productId) },
+    { docLabel: "Reject Record", query: () => tx.select({ productId: rejectRecords.productId }).from(rejectRecords).where((0, import_drizzle_orm16.inArray)(rejectRecords.productId, productIds)).groupBy(rejectRecords.productId) },
+    { docLabel: "Vendor Return", query: () => tx.select({ productId: vendorReturnLines.productId }).from(vendorReturnLines).where((0, import_drizzle_orm16.inArray)(vendorReturnLines.productId, productIds)).groupBy(vendorReturnLines.productId) },
+    { docLabel: "Invoice", query: () => tx.select({ productId: invoiceLines.productId }).from(invoiceLines).where((0, import_drizzle_orm16.inArray)(invoiceLines.productId, productIds)).groupBy(invoiceLines.productId) },
+    { docLabel: "Repair Order", query: () => tx.select({ productId: repairOrders.productId }).from(repairOrders).where((0, import_drizzle_orm16.inArray)(repairOrders.productId, productIds)).groupBy(repairOrders.productId) },
+    { docLabel: "Repair Order", query: () => tx.select({ productId: repairOrderLines.productId }).from(repairOrderLines).where((0, import_drizzle_orm16.inArray)(repairOrderLines.productId, productIds)).groupBy(repairOrderLines.productId) },
+    { docLabel: "Repair Order", query: () => tx.select({ productId: repairOrderOperations.productId }).from(repairOrderOperations).where((0, import_drizzle_orm16.inArray)(repairOrderOperations.productId, productIds)).groupBy(repairOrderOperations.productId) }
+  ];
+  for (const check of checkRefs) {
+    const rows = await check.query();
+    for (const r of rows) {
+      if (typeof r.productId === "number" && r.productId > 0) {
+        hits.push({ productId: r.productId, docLabel: check.docLabel });
+      }
+    }
+  }
+  return hits;
+}
 function registerPaginatedListRoutes(app) {
   app.get(
     "/api/products",
@@ -31936,32 +32221,17 @@ function registerPaginatedListRoutes(app) {
       try {
         const scope = getRequestScope2(req);
         const params = parseListPaginationParams(req.query);
-        const conditions = [
-          (0, import_drizzle_orm16.eq)(products.userId, scope.workspaceUserId),
-          (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(products.isShared, true))
-        ];
-        if (params.category) {
-          conditions.push((0, import_drizzle_orm16.eq)(products.category, params.category));
-        }
-        if (params.q.length >= 1) {
-          const contains = `%${escapeLikePattern(params.q)}%`;
-          conditions.push(
-            (0, import_drizzle_orm16.or)(
-              (0, import_drizzle_orm16.ilike)(products.name, contains),
-              (0, import_drizzle_orm16.ilike)(products.sku, contains),
-              (0, import_drizzle_orm16.ilike)(products.barcode, contains)
-            )
-          );
-        }
-        const whereClause = (0, import_drizzle_orm16.and)(...conditions);
+        const whereClause = (0, import_drizzle_orm16.and)(...buildProductsFilterConditions(scope, params));
         const [rows, totalRows] = await Promise.all([
           db.select({
             id: products.id,
+            userId: products.userId,
             sku: products.sku,
             barcode: products.barcode,
             name: products.name,
             category: products.category,
             ownership: products.ownership,
+            ownerPartnerId: products.ownerPartnerId,
             productType: products.productType,
             uom: products.uom,
             unitCost: products.unitCost,
@@ -31970,10 +32240,25 @@ function registerPaginatedListRoutes(app) {
             canSell: products.canSell,
             canPurchase: products.canPurchase,
             requiresLot: products.requiresLot,
+            trackInventory: products.trackInventory,
+            invoicePolicy: products.invoicePolicy,
+            purchaseControlPolicy: products.purchaseControlPolicy,
             salesTaxRate: products.salesTaxRate,
             purchaseTaxRate: products.purchaseTaxRate,
             deliveryLeadDays: products.deliveryLeadDays,
+            tags: products.tags,
+            internalNotes: products.internalNotes,
+            salesNotes: products.salesNotes,
+            purchaseNotes: products.purchaseNotes,
+            weight: products.weight,
+            volume: products.volume,
+            receiptDescription: products.receiptDescription,
+            deliveryDescription: products.deliveryDescription,
+            incomeAccount: products.incomeAccount,
+            expenseAccount: products.expenseAccount,
+            efakturCode: products.efakturCode,
             isFavorite: products.isFavorite,
+            isActive: products.isActive,
             companyId: products.companyId,
             isShared: products.isShared
           }).from(products).where(whereClause).orderBy(
@@ -31981,11 +32266,237 @@ function registerPaginatedListRoutes(app) {
           ).limit(params.limit).offset(params.offset),
           db.select({ count: import_drizzle_orm16.sql`count(*)::int` }).from(products).where(whereClause)
         ]);
+        const pageProductIds = rows.map((r) => r.id);
+        const onHandMap = /* @__PURE__ */ new Map();
+        const incomingMap = /* @__PURE__ */ new Map();
+        const outgoingMap = /* @__PURE__ */ new Map();
+        if (pageProductIds.length > 0) {
+          const [lotAgg, poAgg, moAgg, cmrAgg, soAgg, mvAgg] = await Promise.all([
+            db.select({
+              productId: stockLots.productId,
+              qty: import_drizzle_orm16.sql`COALESCE(SUM(${stockLots.qtyOnHand}::numeric), 0)::text`
+            }).from(stockLots).where(
+              (0, import_drizzle_orm16.and)(
+                (0, import_drizzle_orm16.eq)(stockLots.userId, scope.workspaceUserId),
+                (0, import_drizzle_orm16.inArray)(stockLots.productId, pageProductIds),
+                (0, import_drizzle_orm16.or)(
+                  (0, import_drizzle_orm16.inArray)(stockLots.companyId, scope.scopeCompanyIds),
+                  (0, import_drizzle_orm16.inArray)(stockLots.physicalCompanyId, scope.scopeCompanyIds),
+                  (0, import_drizzle_orm16.inArray)(stockLots.ownerCompanyId, scope.scopeCompanyIds)
+                )
+              )
+            ).groupBy(stockLots.productId),
+            db.select({
+              productId: purchaseOrders.productId,
+              qty: import_drizzle_orm16.sql`COALESCE(SUM(${purchaseOrders.qty}::numeric), 0)::text`
+            }).from(purchaseOrders).where(
+              (0, import_drizzle_orm16.and)(
+                (0, import_drizzle_orm16.eq)(purchaseOrders.userId, scope.workspaceUserId),
+                (0, import_drizzle_orm16.inArray)(purchaseOrders.companyId, scope.scopeCompanyIds),
+                (0, import_drizzle_orm16.inArray)(purchaseOrders.productId, pageProductIds),
+                (0, import_drizzle_orm16.inArray)(purchaseOrders.state, ["rfq", "sent", "ordered"])
+              )
+            ).groupBy(purchaseOrders.productId),
+            db.select({
+              productId: manufacturingOrders.productId,
+              qty: import_drizzle_orm16.sql`COALESCE(SUM(${manufacturingOrders.qtyToProduce}::numeric), 0)::text`
+            }).from(manufacturingOrders).where(
+              (0, import_drizzle_orm16.and)(
+                (0, import_drizzle_orm16.eq)(manufacturingOrders.userId, scope.workspaceUserId),
+                (0, import_drizzle_orm16.inArray)(manufacturingOrders.companyId, scope.scopeCompanyIds),
+                (0, import_drizzle_orm16.inArray)(manufacturingOrders.productId, pageProductIds),
+                (0, import_drizzle_orm16.notInArray)(manufacturingOrders.stage, ["done", "cancelled"])
+              )
+            ).groupBy(manufacturingOrders.productId),
+            db.select({
+              productId: clientMaterialReceipts.productId,
+              qty: import_drizzle_orm16.sql`COALESCE(SUM(${clientMaterialReceipts.qtyExpected}::numeric), 0)::text`
+            }).from(clientMaterialReceipts).where(
+              (0, import_drizzle_orm16.and)(
+                (0, import_drizzle_orm16.eq)(clientMaterialReceipts.userId, scope.workspaceUserId),
+                (0, import_drizzle_orm16.inArray)(clientMaterialReceipts.companyId, scope.scopeCompanyIds),
+                (0, import_drizzle_orm16.inArray)(clientMaterialReceipts.productId, pageProductIds),
+                (0, import_drizzle_orm16.ne)(clientMaterialReceipts.state, "received")
+              )
+            ).groupBy(clientMaterialReceipts.productId),
+            db.select({
+              productId: salesOrders.productId,
+              qty: import_drizzle_orm16.sql`COALESCE(SUM(${salesOrders.qtyOrdered}::numeric), 0)::text`
+            }).from(salesOrders).where(
+              (0, import_drizzle_orm16.and)(
+                (0, import_drizzle_orm16.eq)(salesOrders.userId, scope.workspaceUserId),
+                (0, import_drizzle_orm16.inArray)(salesOrders.companyId, scope.scopeCompanyIds),
+                (0, import_drizzle_orm16.inArray)(salesOrders.productId, pageProductIds),
+                (0, import_drizzle_orm16.inArray)(salesOrders.state, ["draft", "confirmed", "locked", "in_production", "ready"])
+              )
+            ).groupBy(salesOrders.productId),
+            db.select({
+              productId: moMaterialMoves.componentId,
+              qty: import_drizzle_orm16.sql`COALESCE(SUM(${moMaterialMoves.qtyRequired}::numeric), 0)::text`
+            }).from(moMaterialMoves).where(
+              (0, import_drizzle_orm16.and)(
+                (0, import_drizzle_orm16.eq)(moMaterialMoves.userId, scope.workspaceUserId),
+                (0, import_drizzle_orm16.inArray)(moMaterialMoves.companyId, scope.scopeCompanyIds),
+                (0, import_drizzle_orm16.inArray)(moMaterialMoves.componentId, pageProductIds),
+                (0, import_drizzle_orm16.ne)(moMaterialMoves.status, "consumed")
+              )
+            ).groupBy(moMaterialMoves.componentId)
+          ]);
+          for (const r of lotAgg) onHandMap.set(r.productId, Number(r.qty || 0));
+          for (const r of poAgg) {
+            if (r.productId !== null) incomingMap.set(r.productId, (incomingMap.get(r.productId) || 0) + Number(r.qty || 0));
+          }
+          for (const r of moAgg) incomingMap.set(r.productId, (incomingMap.get(r.productId) || 0) + Number(r.qty || 0));
+          for (const r of cmrAgg) incomingMap.set(r.productId, (incomingMap.get(r.productId) || 0) + Number(r.qty || 0));
+          for (const r of soAgg) {
+            if (r.productId !== null) outgoingMap.set(r.productId, (outgoingMap.get(r.productId) || 0) + Number(r.qty || 0));
+          }
+          for (const r of mvAgg) outgoingMap.set(r.productId, (outgoingMap.get(r.productId) || 0) + Number(r.qty || 0));
+        }
+        const enrichedRows = rows.map((row) => {
+          const qtyOnHand = onHandMap.get(row.id) ?? 0;
+          const incomingQty = incomingMap.get(row.id) ?? 0;
+          const outgoingQty = outgoingMap.get(row.id) ?? 0;
+          return {
+            ...row,
+            qtyOnHand,
+            incomingQty,
+            outgoingQty,
+            forecastedQty: qtyOnHand + incomingQty - outgoingQty
+          };
+        });
         const total = Number(totalRows[0]?.count ?? 0);
-        return res.json(buildPaginatedResponse(rows, total, params.limit, params.offset));
+        return res.json(buildPaginatedResponse(enrichedRows, total, params.limit, params.offset));
       } catch (error) {
         console.error("Paginated products error:", error);
         return res.status(500).json({ error: "Gagal memuat daftar produk." });
+      }
+    })
+  );
+  app.post(
+    "/api/products/bulk-archive",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("inventory", "adjust_stock", 1),
+    withCompanyContext(async (req, res) => {
+      try {
+        const scope = getRequestScope2(req);
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const targets = await resolveTargetProductsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: "Tidak ada produk yang dipilih." });
+        }
+        const ids = targets.map((t) => t.id);
+        const updated = await db.update(products).set({ isActive: false }).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(products.userId, scope.workspaceUserId),
+            (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(products.isShared, true)),
+            (0, import_drizzle_orm16.inArray)(products.id, ids)
+          )
+        ).returning({ id: products.id });
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: "bulk_archive_products",
+          entityType: "product",
+          summary: `Mengarsipkan ${updated.length} produk`,
+          afterJson: JSON.stringify({ count: updated.length, selectAll: Boolean(body.selectAll), sampleIds: updated.slice(0, 20).map((r) => r.id) })
+        });
+        return res.json({ ok: true, count: updated.length });
+      } catch (error) {
+        console.error("Bulk archive products error:", error);
+        return res.status(500).json({ error: "Gagal mengarsipkan produk." });
+      }
+    })
+  );
+  app.post(
+    "/api/products/bulk-unarchive",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("inventory", "adjust_stock", 1),
+    withCompanyContext(async (req, res) => {
+      try {
+        const scope = getRequestScope2(req);
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const targets = await resolveTargetProductsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: "Tidak ada produk yang dipilih." });
+        }
+        const ids = targets.map((t) => t.id);
+        const updated = await db.update(products).set({ isActive: true }).where(
+          (0, import_drizzle_orm16.and)(
+            (0, import_drizzle_orm16.eq)(products.userId, scope.workspaceUserId),
+            (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(products.isShared, true)),
+            (0, import_drizzle_orm16.inArray)(products.id, ids)
+          )
+        ).returning({ id: products.id });
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: "bulk_unarchive_products",
+          entityType: "product",
+          summary: `Mengaktifkan kembali ${updated.length} produk`,
+          afterJson: JSON.stringify({ count: updated.length, selectAll: Boolean(body.selectAll), sampleIds: updated.slice(0, 20).map((r) => r.id) })
+        });
+        return res.json({ ok: true, count: updated.length });
+      } catch (error) {
+        console.error("Bulk unarchive products error:", error);
+        return res.status(500).json({ error: "Gagal mengaktifkan kembali produk." });
+      }
+    })
+  );
+  app.post(
+    "/api/products/bulk-delete",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("inventory", "adjust_stock", 1),
+    withCompanyContext(async (req, res) => {
+      try {
+        const scope = getRequestScope2(req);
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const targets = await resolveTargetProductsForBulkAction(scope, body);
+        if (targets.length === 0) {
+          return res.status(400).json({ error: "Tidak ada produk yang dipilih." });
+        }
+        const result = await db.transaction(async (tx) => {
+          const ids = targets.map((t) => t.id);
+          const hits = await collectProductReferenceHits(tx, ids);
+          const blocked = evaluateProductDeleteBlockedItems(targets, hits);
+          if (blocked.length > 0) {
+            return { ok: false, blocked };
+          }
+          const deleted = await tx.delete(products).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(products.userId, scope.workspaceUserId),
+              (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(products.isShared, true)),
+              (0, import_drizzle_orm16.inArray)(products.id, ids)
+            )
+          ).returning({ id: products.id, sku: products.sku, name: products.name });
+          return { ok: true, deleted };
+        });
+        if (!result.ok) {
+          return res.status(409).json({
+            code: "PRODUCT_IN_USE",
+            error: formatProductDeleteBlockedMessage(result.blocked),
+            blockedProducts: result.blocked
+          });
+        }
+        await writeAuditLog(db, {
+          companyId: req.activeCompanyId ?? null,
+          userId: req.dbUser?.id ?? scope.workspaceUserId,
+          action: "bulk_delete_products",
+          entityType: "product",
+          summary: `Menghapus permanen ${result.deleted.length} produk`,
+          afterJson: JSON.stringify({
+            count: result.deleted.length,
+            selectAll: Boolean(body.selectAll),
+            sampleSkus: result.deleted.slice(0, 20).map((r) => r.sku)
+          })
+        });
+        return res.json({ ok: true, count: result.deleted.length });
+      } catch (error) {
+        console.error("Bulk delete products error:", error);
+        return res.status(500).json({ error: "Gagal menghapus produk." });
       }
     })
   );

@@ -15,6 +15,7 @@ export interface SelectionActionItem {
 export interface OdooSelectionBarProps {
   count: number;
   onClear: () => void;
+  extraContent?: ReactNode;
   primaryActions?: SelectionActionItem[];
   printActions?: SelectionActionItem[];
   menuActions?: SelectionActionItem[];
@@ -33,6 +34,7 @@ export const SELECTED_STICKY_CELL_CLASS =
 export function OdooSelectionBar({
   count,
   onClear,
+  extraContent,
   primaryActions = [],
   printActions = [],
   menuActions = [],
@@ -86,6 +88,8 @@ export function OdooSelectionBar({
         <span>{t('selection.countSelected', { count })}</span>
         <X className="w-3.5 h-3.5" />
       </button>
+
+      {extraContent}
 
       {/* Primary actions */}
       {primaryActions.map((act) => (

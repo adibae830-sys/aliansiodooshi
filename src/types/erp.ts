@@ -198,6 +198,11 @@ export interface Product {
   expenseAccount?: string | null;
   efakturCode?: string;
   isFavorite?: boolean;
+  isActive?: boolean;
+  qtyOnHand?: number;
+  forecastedQty?: number;
+  incomingQty?: number;
+  outgoingQty?: number;
   canExpense?: boolean;
   purchaseUom?: string;
   allowNegativeStock?: boolean;

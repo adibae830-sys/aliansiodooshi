@@ -423,16 +423,20 @@ export function createLookupRouter() {
 
         if (params.ids.length > 0) {
           conditions.push(inArray(products.id, params.ids));
-        } else if (params.q.length >= 1) {
-          const escaped = escapeLikePattern(params.q);
-          const contains = `%${escaped}%`;
-          conditions.push(
-            or(
-              ilike(products.name, contains),
-              ilike(products.sku, contains),
-              ilike(products.barcode, contains)
-            )!
-          );
+        } else {
+          // Archived products must not appear in product selection dropdowns.
+          conditions.push(eq(products.isActive, true));
+          if (params.q.length >= 1) {
+            const escaped = escapeLikePattern(params.q);
+            const contains = `%${escaped}%`;
+            conditions.push(
+              or(
+                ilike(products.name, contains),
+                ilike(products.sku, contains),
+                ilike(products.barcode, contains)
+              )!
+            );
+          }
         }
 
         const whereClause = and(...conditions)!;

@@ -1166,13 +1166,14 @@ export async function getErpWorkspace(
                         hasScope
                           ? and(
                               eq(products.userId, userId),
+                              eq(products.isActive, true),
                               or(
                                 inScope(products.companyId),
                                 eq(products.isShared, true),
                                 isNull(products.companyId)
                               )
                             )
-                          : eq(products.userId, userId)
+                          : and(eq(products.userId, userId), eq(products.isActive, true))
                       )
                       .orderBy(desc(products.id))
                   )
@@ -2684,6 +2685,7 @@ export interface ProductInput {
   expenseAccount?: string | null;
   efakturCode?: string;
   isFavorite?: boolean;
+  isActive?: boolean;
   canExpense?: boolean;
   purchaseUom?: string;
   allowNegativeStock?: boolean;
@@ -2953,6 +2955,7 @@ export async function updateProduct(userId: number, productId: number, input: Pa
           ? input.efakturCode?.trim() || '000000 - Barang'
           : existing.efakturCode,
       isFavorite: input.isFavorite !== undefined ? Boolean(input.isFavorite) : existing.isFavorite,
+      ...(input.isActive !== undefined ? { isActive: Boolean(input.isActive) } : {}),
     };
 
     const [updated] = mcReady

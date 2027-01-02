@@ -15,15 +15,14 @@ import {
   RotateCcw,
   Settings,
   Trash2,
-  Upload,
   Warehouse,
   X,
 } from 'lucide-react';
-import { ErpWorkspace, PurchaseRequest } from '../../types/erp';
+import { ErpWorkspace, Product, PurchaseRequest } from '../../types/erp';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
-import { OdooImportDialog } from './OdooImportDialog';
+import { OdooProductsBrowser } from './OdooProductsBrowser';
 import {
   FG_TRANSFER_STATUS_LABEL,
   formatDate,
@@ -306,7 +305,7 @@ export function OdooInventoryView({
   onToast,
 }: OdooInventoryViewProps) {
   const { t, language } = useI18n();
-  const { getToken, selectedCompanyIds } = useAuth();
+  const { getToken, selectedCompanyIds, user, activeCompany, preferences } = useAuth();
   const [locFilter, setLocFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
@@ -323,12 +322,13 @@ export function OdooInventoryView({
   const [multiLocations, setMultiLocations] = useState(true);
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
+  const [editingProductRecord, setEditingProductRecord] = useState<Product | null>(null);
+  const [productsRefreshKey, setProductsRefreshKey] = useState(0);
   const [selectedPickingId, setSelectedPickingId] = useState<number | null>(null);
   const [prStatusFilter, setPrStatusFilter] = useState<
     'all' | 'pending_approval' | 'approved' | 'converted_to_po' | 'rejected'
   >('all');
   const [showPrExportModal, setShowPrExportModal] = useState(false);
-  const [showProductImportModal, setShowProductImportModal] = useState(false);
   const [prExportNotice, setPrExportNotice] = useState<string | null>(null);
   const [convertPrTargetIds, setConvertPrTargetIds] = useState<number[]>([]);
   const [convertPrModalOpen, setConvertPrModalOpen] = useState(false);
@@ -439,6 +439,7 @@ export function OdooInventoryView({
     setFgReceiveQtyMap({});
     setProductFormMode('list');
     setSelectedProductId(null);
+    setEditingProductRecord(null);
     setSelectedPickingId(null);
   }, [subMenu]);
 
@@ -856,47 +857,10 @@ export function OdooInventoryView({
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
   }, [filteredLots, groupBy, data.products, data.partners, t]);
 
-  const filteredProducts = data.products.filter((p) => {
-    const qty = data.stockLots
-      .filter((l) => l.productId === p.id)
-      .reduce((s, l) => s + Number(l.qtyOnHand), 0);
-    for (const fk of activeFilters) {
-      if (fk === 'finished_good' && p.category !== 'finished_good') return false;
-      if (fk === 'raw_material' && p.category !== 'raw_material') return false;
-      if (fk === 'packaging' && p.category !== 'packaging') return false;
-      if (fk === 'factory' && p.ownership !== 'factory') return false;
-      if (fk === 'client_consigned' && p.ownership !== 'client_consigned') return false;
-      if (fk === 'in_stock' && qty <= 0) return false;
-    }
-    for (const cf of customFilters) {
-      const needle = cf.value.trim().toLowerCase();
-      if (!needle) continue;
-      const target = cf.field === 'sku' ? p.sku : cf.field === 'uom' ? p.uom : p.name;
-      if (!target.toLowerCase().includes(needle)) return false;
-    }
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
-  });
-
-  const groupedProducts = useMemo(() => {
-    if (!groupBy) return [{ label: '', rows: filteredProducts }];
-    const map = new Map<string, typeof filteredProducts>();
-    filteredProducts.forEach((p) => {
-      const label =
-        groupBy === 'category'
-          ? p.category
-          : groupBy === 'ownership'
-            ? p.ownership === 'client_consigned'
-              ? t('inventory.view.groupOwnerClient')
-              : t('inventory.view.groupFactoryStock')
-            : p.uom;
-      const list = map.get(label) || [];
-      list.push(p);
-      map.set(label, list);
-    });
-    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filteredProducts, groupBy, t]);
+  const canManageProducts =
+    activeCompany?.role === 'admin' ||
+    user?.role === 'admin' ||
+    Boolean(activeCompany?.allowedActions?.inventory?.includes('adjust_stock'));
 
   const defaultSupplier =
     data.partners.find((p) => p.partnerType === 'supplier' || p.partnerType === 'both') ||
@@ -957,7 +921,8 @@ export function OdooInventoryView({
   }, 0);
 
   const selectedProduct =
-    selectedProductId !== null ? productMap.get(selectedProductId) || null : null;
+    editingProductRecord ??
+    (selectedProductId !== null ? productMap.get(selectedProductId) || null : null);
 
   if (subMenu === 'products' && productFormMode !== 'list') {
     return (
@@ -969,26 +934,87 @@ export function OdooInventoryView({
         defaultCategory="finished_good"
         onSaveNewProduct={async (payload) => {
           const newId = await onCreateProduct(payload);
+          setProductsRefreshKey((n) => n + 1);
           if (newId) {
             setSelectedProductId(newId);
+            setEditingProductRecord(null);
             setProductFormMode('edit');
           } else {
             setProductFormMode('list');
           }
           return newId;
         }}
-        onUpdateProduct={onUpdateProduct}
+        onUpdateProduct={async (productId, payload) => {
+          await onUpdateProduct(productId, payload);
+          setEditingProductRecord((prev) =>
+            prev && prev.id === productId
+              ? {
+                  ...prev,
+                  ...payload,
+                  minStock: String(payload.minStock ?? prev.minStock),
+                  weight: payload.weight !== undefined ? String(payload.weight) : prev.weight,
+                  volume: payload.volume !== undefined ? String(payload.volume) : prev.volume,
+                }
+              : prev
+          );
+          setProductsRefreshKey((n) => n + 1);
+        }}
         onBackToList={() => {
           setProductFormMode('list');
           setSelectedProductId(null);
+          setEditingProductRecord(null);
         }}
         onResetToNew={() => {
           setSelectedProductId(null);
+          setEditingProductRecord(null);
           setProductFormMode('new');
         }}
         onOpenAddLot={onOpenAddLot}
         onJumpToApp={onJumpToApp}
       />
+    );
+  }
+
+  if (subMenu === 'products') {
+    return (
+      <div className="min-h-[calc(100vh-48px)] flex flex-col">
+        {isTradingCompany && (
+          <div className="mx-4 sm:mx-5 mt-3 bg-amber-50 border border-amber-200 rounded px-4 py-2.5 text-xs text-amber-900 flex items-center gap-2">
+            <Lock className="w-4 h-4 shrink-0 text-amber-700" />
+            <span>
+              <strong>{t('inventory.view.tradingReadOnlyTitle')}</strong>{' '}
+              {t('inventory.view.tradingReadOnlyDesc')}
+            </span>
+          </div>
+        )}
+        <OdooProductsBrowser
+          accentColor={accentColor}
+          uiDensity={preferences?.tableDensity}
+          isTradingCompany={isTradingCompany}
+          canImportData={canImportData}
+          canManageProducts={canManageProducts}
+          userId={user?.id ?? data.user?.id ?? null}
+          activeCompanyCode={data.activeCompany?.code || '-'}
+          activeCompanyIdsKey={activeCompanyIdsKey}
+          refreshKey={productsRefreshKey}
+          getToken={getToken}
+          onOpenNew={() => {
+            setSelectedProductId(null);
+            setEditingProductRecord(null);
+            setProductFormMode('new');
+          }}
+          onOpenEdit={(prod) => {
+            setSelectedProductId(prod.id);
+            setEditingProductRecord(prod);
+            setProductFormMode('edit');
+          }}
+          onImportComplete={() => {
+            setProductsRefreshKey((n) => n + 1);
+            onImportComplete?.();
+          }}
+          onToast={onToast}
+        />
+      </div>
     );
   }
 
@@ -1059,15 +1085,10 @@ export function OdooInventoryView({
       <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           {!isTradingCompany &&
-            (subMenu === 'products' || subMenu === 'lots' || subMenu === 'physical_inventory') && (
+            (subMenu === 'lots' || subMenu === 'physical_inventory') && (
               <button
                 onClick={() => {
-                  if (subMenu === 'products') {
-                    setSelectedProductId(null);
-                    setProductFormMode('new');
-                  } else {
-                    onOpenAddLot();
-                  }
+                  onOpenAddLot();
                 }}
                 className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1 whitespace-nowrap shrink-0"
                 style={{ backgroundColor: accentColor }}
@@ -1075,17 +1096,6 @@ export function OdooInventoryView({
                 <Plus className="w-3.5 h-3.5" /> {t('inventory.view.btnNew')}
               </button>
             )}
-          {!isTradingCompany && subMenu === 'products' && canImportData && (
-            <button
-              type="button"
-              disabled={isLoading}
-              onClick={() => setShowProductImportModal(true)}
-              className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>{t('inventory.toolbar.import')}</span>
-            </button>
-          )}
           <div className="flex items-center gap-1">
             <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">
               {t(SUB_TITLE_KEYS[subMenu])}
@@ -1111,20 +1121,7 @@ export function OdooInventoryView({
                       { key: 'op_mfg', label: t('inventory.view.cardTitleMfg') },
                     ],
                   ]
-                : subMenu === 'products'
-                  ? [
-                      [
-                        { key: 'finished_good', label: t('inventory.view.fltFg') },
-                        { key: 'raw_material', label: t('inventory.view.fltRm') },
-                        { key: 'packaging', label: t('inventory.view.fltPkg') },
-                      ],
-                      [
-                        { key: 'factory', label: t('inventory.view.groupOwnerFactory') },
-                        { key: 'client_consigned', label: t('inventory.view.groupOwnerClient') },
-                        { key: 'in_stock', label: t('inventory.view.fltInStock') },
-                      ],
-                    ]
-                  : subMenu === 'replenishment' || subMenu === 'run_scheduler'
+                : subMenu === 'replenishment' || subMenu === 'run_scheduler'
                     ? [
                         [
                           { key: 'need_order', label: t('inventory.view.fltNeedOrder') },
@@ -1159,11 +1156,10 @@ export function OdooInventoryView({
                     { key: 'title', label: t('inventory.view.subConfigOpTypes') },
                     { key: 'countText', label: t('inventory.view.cfCountText') },
                   ]
-                : subMenu === 'products' || subMenu === 'replenishment' || subMenu === 'run_scheduler'
+                : subMenu === 'replenishment' || subMenu === 'run_scheduler'
                   ? [
                       { key: 'name', label: t('inventory.view.cfProdName') },
                       { key: 'sku', label: 'SKU' },
-                      ...(subMenu === 'products' ? [{ key: 'uom', label: t('inventory.view.cfUom') }] : []),
                     ]
                   : [
                       { key: 'lotNumber', label: t('inventory.view.cfLotNo') },
@@ -1181,13 +1177,7 @@ export function OdooInventoryView({
             groupOptions={
               subMenu === 'overview'
                 ? [{ key: 'category', label: t('inventory.view.grpOpCat') }]
-                : subMenu === 'products'
-                  ? [
-                      { key: 'category', label: t('inventory.view.grpProdCat') },
-                      { key: 'ownership', label: t('inventory.view.grpOwnership') },
-                      { key: 'uom', label: t('inventory.view.cfUom') },
-                    ]
-                  : subMenu === 'replenishment' || subMenu === 'run_scheduler'
+                : subMenu === 'replenishment' || subMenu === 'run_scheduler'
                     ? [{ key: 'need_order', label: t('inventory.view.grpNeedOrder') }]
                     : [
                         { key: 'warehouseLocation', label: t('inventory.view.cfWhLoc') },
@@ -3061,90 +3051,7 @@ export function OdooInventoryView({
           </div>
         )}
 
-        {/* 9. PRODUK */}
-        {subMenu === 'products' && (
-          <div className="bg-white border border-slate-200 rounded overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">SKU</th>
-                    <th className="py-2.5 px-4">{t('inventory.view.cfProdName')}</th>
-                    <th className="py-2.5 px-4">{t('inventory.view.colCategory')}</th>
-                    <th className="py-2.5 px-4">{t('inventory.view.colOwnership')}</th>
-                    <th className="py-2.5 px-4 text-right">{t('inventory.view.colPhysicalStock')}</th>
-                    <th className="py-2.5 px-4 text-right">{t('inventory.view.colBuyPrice')}</th>
-                    <th className="py-2.5 px-4 text-right">{t('inventory.view.colAction')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {groupedProducts.map((grp) => (
-                    <Fragment key={grp.label || 'all'}>
-                      {groupBy && (
-                        <tr className="bg-slate-50/90 font-semibold text-slate-800">
-                          <td colSpan={7} className="py-2 px-4">
-                            {grp.label} ({grp.rows.length})
-                          </td>
-                        </tr>
-                      )}
-                      {grp.rows.map((p) => {
-                        const qty = data.stockLots
-                          .filter((l) => l.productId === p.id)
-                          .reduce((s, l) => s + Number(l.qtyOnHand), 0);
-                        return (
-                          <tr
-                            key={p.id}
-                            onClick={() => {
-                              setSelectedProductId(p.id);
-                              setProductFormMode('edit');
-                            }}
-                            className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
-                          >
-                            <td className="py-2.5 px-4 font-mono text-slate-700">{p.sku}</td>
-                            <td className="py-2.5 px-4 font-medium text-slate-900">{p.name}</td>
-                            <td className="py-2.5 px-4 text-slate-600">{p.category}</td>
-                            <td className="py-2.5 px-4">
-                              <span
-                                className={
-                                  p.ownership === 'client_consigned'
-                                    ? 'text-indigo-700 font-medium'
-                                    : 'text-slate-700'
-                                }
-                              >
-                                {p.ownership === 'client_consigned'
-                                  ? t('inventory.view.groupOwnerClient')
-                                  : t('inventory.view.groupFactoryStock')}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                              {formatQty(qty)} {p.uom}
-                            </td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                              {p.ownership === 'client_consigned' ? 'Rp 0' : formatIDR(p.unitCost)}
-                            </td>
-                            <td
-                              className="py-2.5 px-4 text-right"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              {!isTradingCompany && (
-                                <button
-                                  onClick={() => onOpenAddLot(p.id)}
-                                  className="text-[#017E84] font-medium hover:underline"
-                                >
-                                  {t('inventory.view.btnAddLot')}
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        {/* 9. PRODUK (dirender via OdooProductsBrowser di atas) */}
 
         {/* 10. LAPORAN INVENTARIS */}
         {(subMenu === 'report_stock' ||
@@ -3623,22 +3530,6 @@ export function OdooInventoryView({
         onClose={() => setShowPrExportModal(false)}
         onExported={(msg) => setPrExportNotice(msg)}
       />
-
-      {!isTradingCompany && canImportData && (
-        <OdooImportDialog
-          isOpen={showProductImportModal}
-          entity="products"
-          entityLabel={t('inventory.view.subProducts')}
-          activeCompanyCode={data.activeCompany?.code || '-'}
-          accentColor={accentColor}
-          getToken={getToken}
-          onClose={() => setShowProductImportModal(false)}
-          onImportComplete={() => {
-            onImportComplete?.();
-          }}
-          onToast={onToast}
-        />
-      )}
     </div>
   );
 }

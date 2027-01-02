@@ -257,6 +257,7 @@ export const products = pgTable('products', {
   expenseAccount: text('expense_account'),
   efakturCode: text('efaktur_code').notNull().default('000000 - Barang'),
   isFavorite: boolean('is_favorite').notNull().default(false),
+  isActive: boolean('is_active').notNull().default(true),
   externalSource: text('external_source'),
   externalId: text('external_id'),
   createdAt: timestamp('created_at').defaultNow(),

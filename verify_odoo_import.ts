@@ -894,8 +894,10 @@ async function main() {
   assert.ok(!dialog.includes('exceljs'));
 
   const invView = fs.readFileSync(path.resolve('src/components/odoo/OdooInventoryView.tsx'), 'utf8');
-  assert.ok(invView.includes('entity="products"'));
-  assert.ok(invView.includes("t('inventory.toolbar.import')"));
+  assert.ok(invView.includes('<OdooProductsBrowser'));
+  const productsBrowser = fs.readFileSync(path.resolve('src/components/odoo/OdooProductsBrowser.tsx'), 'utf8');
+  assert.ok(productsBrowser.includes('entity="products"'));
+  assert.ok(productsBrowser.includes("t('inventory.toolbar.import')"));
 
   console.log('PASS: Static checks (migration 032, no partners/products RLS, bootstrap, import_data perm, COA 500-row limit, SKU collision & shared/all-company guards, rollback guards, exceljs server-only, Product Master button wired)');
   console.log('[DB-SKIP]: previewProductsImport duplicate SKU vs live DB & empty external_id SKU fallback lookup require PostgreSQL.');
