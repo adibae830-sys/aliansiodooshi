@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -11,12 +13,15 @@ import {
   Columns3,
   Copy,
   Download,
+  GripVertical,
   List,
   Loader2,
   Lock,
   MoreVertical,
   Plus,
   Printer,
+  RotateCcw,
+  Save,
   Settings,
   SquarePen,
   Star,
@@ -388,6 +393,14 @@ const STORAGE_MO_COLS_KEY = 'herbamaklon_mrp_list_cols_v1';
 const STORAGE_MO_STARS_KEY = 'herbamaklon_mrp_stars_v1';
 const STORAGE_BOM_DETAIL_TAB_KEY = 'shi_bom_detail_tab_session';
 const MO_PAGE_SIZE = 15;
+const BOM_DOSAGE_FORMS = [
+  'Kapsul',
+  'Sirup',
+  'Teh Celup',
+  'Serbuk Instan',
+  'Minyak Balur',
+] as const;
+const BOM_BPOM_STATUSES = ['Draft R&D', 'Uji Stabilitas', 'Terdaftar'] as const;
 
 type BomDetailTab = 'components' | 'operations' | 'byproducts' | 'miscellaneous';
 
@@ -395,6 +408,56 @@ interface BomNavContext {
   ids: number[];
   offset: number;
   total: number;
+}
+
+interface BomEditHeaderDraft {
+  batchSize: string;
+  bomType: 'manufacture' | 'kit' | 'subcontract';
+  clientId: number | null;
+  dosageForm: string;
+  bpomStatus: string;
+  consumption: 'flexible' | 'warning' | 'strict';
+}
+
+interface BomEditLineDraft {
+  key: string;
+  id: number | null;
+  componentId: number;
+  sku: string;
+  name: string;
+  uom: string;
+  unitCost: number;
+  qtyPerBatch: string;
+  allowancePct: string;
+  supplySource: 'factory_stock' | 'client_provided' | 'trading_owned';
+  alternativeGroup: string;
+  notes: string;
+}
+
+function serializeBomEditDraft(
+  header: BomEditHeaderDraft | null,
+  lines: BomEditLineDraft[]
+): string {
+  if (!header) return '';
+  return JSON.stringify({
+    header: {
+      batchSize: Number(header.batchSize),
+      bomType: header.bomType,
+      clientId: header.clientId ?? null,
+      dosageForm: header.dosageForm,
+      bpomStatus: header.bpomStatus,
+      consumption: header.consumption,
+    },
+    lines: lines.map((l) => ({
+      id: l.id ?? null,
+      componentId: l.componentId,
+      qtyPerBatch: Number(l.qtyPerBatch),
+      allowancePct: Number(l.allowancePct || 0),
+      supplySource: l.supplySource,
+      alternativeGroup: l.alternativeGroup.trim(),
+      notes: l.notes.trim(),
+    })),
+  });
 }
 
 function readSavedBomDetailTab(): BomDetailTab {
@@ -499,6 +562,16 @@ export function OdooManufacturingView({
   const [bomActionBusy, setBomActionBusy] = useState(false);
   const [bomDeleteConfirmOpen, setBomDeleteConfirmOpen] = useState(false);
   const [bomDeleteBlockedMsg, setBomDeleteBlockedMsg] = useState<string | null>(null);
+  const [bomEditHeader, setBomEditHeader] = useState<BomEditHeaderDraft | null>(null);
+  const [bomEditLines, setBomEditLines] = useState<BomEditLineDraft[]>([]);
+  const [bomEditBaseJson, setBomEditBaseJson] = useState('');
+  const [bomEditSaving, setBomEditSaving] = useState(false);
+  const [bomEditError, setBomEditError] = useState<string | null>(null);
+  const [bomAddLineOpen, setBomAddLineOpen] = useState(false);
+  const [bomDragIndex, setBomDragIndex] = useState<number | null>(null);
+  const [bomDraftMoModalOpen, setBomDraftMoModalOpen] = useState(false);
+  const [bomPendingNav, setBomPendingNav] = useState<(() => void) | null>(null);
+  const bomLineKeySeqRef = useRef(1);
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
@@ -745,6 +818,232 @@ export function OdooManufacturingView({
   const bomIsArchived = selectedBom
     ? String(selectedBom.versionStatus || '').toLowerCase() === 'archived'
     : false;
+  const canEditSelectedBom = Boolean(
+    subMenu === 'bom' &&
+      viewMode === 'form' &&
+      selectedBom &&
+      !isTradingCompany &&
+      canCreateMo &&
+      Boolean(getToken) &&
+      !bomIsArchived
+  );
+
+  const buildBomDraftFromSource = (bom: Bom) => {
+    const header: BomEditHeaderDraft = {
+      batchSize: String(Number(bom.batchSize || 1)),
+      bomType:
+        bom.bomType === 'kit' || bom.bomType === 'subcontract' ? bom.bomType : 'manufacture',
+      clientId: bom.clientId ?? null,
+      dosageForm: bom.dosageForm || 'Kapsul',
+      bpomStatus: bom.bpomStatus || 'Draft R&D',
+      consumption:
+        bom.consumption === 'warning' || bom.consumption === 'strict'
+          ? bom.consumption
+          : 'flexible',
+    };
+    const sourceLines = data.bomLines
+      .filter((l) => l.bomId === bom.id)
+      .slice()
+      .sort((a, b) => a.id - b.id);
+    const lines: BomEditLineDraft[] = sourceLines.map((l) => {
+      const comp = productMap.get(l.componentId);
+      return {
+        key: `existing-${l.id}`,
+        id: l.id,
+        componentId: l.componentId,
+        sku: comp?.sku || '',
+        name: comp?.name || `#${l.componentId}`,
+        uom: comp?.uom || '',
+        unitCost: Number(comp?.unitCost || 0),
+        qtyPerBatch: String(Number(l.qtyPerBatch || 0)),
+        allowancePct: String(Number(l.allowancePct || 0)),
+        supplySource:
+          l.supplySource === 'client_provided' || l.supplySource === 'trading_owned'
+            ? l.supplySource
+            : 'factory_stock',
+        alternativeGroup: l.alternativeGroup || '',
+        notes: l.notes || '',
+      };
+    });
+    return { header, lines, baseJson: serializeBomEditDraft(header, lines) };
+  };
+
+  useEffect(() => {
+    if (!selectedBom) {
+      setBomEditHeader(null);
+      setBomEditLines([]);
+      setBomEditBaseJson('');
+      setBomEditError(null);
+      setBomAddLineOpen(false);
+      setBomDraftMoModalOpen(false);
+      setBomPendingNav(null);
+      return;
+    }
+    const next = buildBomDraftFromSource(selectedBom);
+    setBomEditHeader(next.header);
+    setBomEditLines(next.lines);
+    setBomEditBaseJson(next.baseJson);
+    setBomEditError(null);
+    setBomAddLineOpen(false);
+    setBomDraftMoModalOpen(false);
+  }, [selectedBom?.id, data.bomLines, selectedBom?.batchSize, selectedBom?.bomType, selectedBom?.clientId, selectedBom?.dosageForm, selectedBom?.bpomStatus, selectedBom?.consumption]);
+
+  const isBomDirty = Boolean(
+    canEditSelectedBom &&
+      bomEditHeader &&
+      bomEditBaseJson &&
+      serializeBomEditDraft(bomEditHeader, bomEditLines) !== bomEditBaseJson
+  );
+
+  const selectedBomDraftMoCount = useMemo(() => {
+    if (!selectedBom) return 0;
+    return data.manufacturingOrders.filter(
+      (mo) => mo.bomId === selectedBom.id && (mo.stage === 'draft' || mo.state === 'draft')
+    ).length;
+  }, [data.manufacturingOrders, selectedBom?.id]);
+
+  // Warn before closing/reloading browser tab with unsaved BoM edits
+  useEffect(() => {
+    if (!isBomDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isBomDirty]);
+
+  const requestBomNavigation = (action: () => void) => {
+    if (isBomDirty) {
+      setBomPendingNav(() => action);
+      return;
+    }
+    action();
+  };
+
+  const handleBomDiscard = () => {
+    if (!selectedBom) return;
+    const reset = buildBomDraftFromSource(selectedBom);
+    setBomEditHeader(reset.header);
+    setBomEditLines(reset.lines);
+    setBomEditBaseJson(reset.baseJson);
+    setBomEditError(null);
+    setBomAddLineOpen(false);
+    setBomDraftMoModalOpen(false);
+  };
+
+  const performBomSave = async () => {
+    if (!selectedBom || !bomEditHeader || !getToken || bomEditSaving) return;
+    setBomEditError(null);
+
+    const batchNum = Number(bomEditHeader.batchSize);
+    if (!Number.isFinite(batchNum) || batchNum <= 0) {
+      setBomEditError(t('err.bom.invalidBatchSize'));
+      return;
+    }
+    if (bomEditLines.length === 0) {
+      setBomEditError(t('err.bom.emptyLines'));
+      return;
+    }
+    const seenByComp = new Map<number, string[]>();
+    for (let i = 0; i < bomEditLines.length; i += 1) {
+      const ln = bomEditLines[i];
+      if (ln.componentId === selectedBom.productId) {
+        setBomEditError(t('err.bom.selfComponent'));
+        return;
+      }
+      const q = Number(ln.qtyPerBatch);
+      if (!Number.isFinite(q) || q <= 0) {
+        setBomEditError(t('err.bom.lineQtyPositive'));
+        return;
+      }
+      const allow = Number(ln.allowancePct || 0);
+      if (!Number.isFinite(allow) || allow < 0 || allow > 100) {
+        setBomEditError(t('err.bom.invalidAllowance'));
+        return;
+      }
+      const list = seenByComp.get(ln.componentId) || [];
+      list.push(ln.alternativeGroup.trim().toLowerCase());
+      seenByComp.set(ln.componentId, list);
+    }
+    for (const [, groups] of seenByComp.entries()) {
+      if (groups.length > 1) {
+        const hasEmpty = groups.some((g) => !g);
+        const uniq = new Set(groups);
+        if (hasEmpty || uniq.size > 1) {
+          setBomEditError(t('err.bom.duplicateComponent'));
+          return;
+        }
+      }
+    }
+
+    setBomDraftMoModalOpen(false);
+    setBomEditSaving(true);
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        id: number;
+        code: string;
+        changeCount: number;
+        draftMoCount: number;
+      }>(`/api/boms/${selectedBom.id}`, getToken, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          batchSize: batchNum,
+          bomType: bomEditHeader.bomType,
+          clientId: bomEditHeader.clientId ?? null,
+          dosageForm: bomEditHeader.dosageForm,
+          bpomStatus: bomEditHeader.bpomStatus,
+          consumption: bomEditHeader.consumption,
+          lines: bomEditLines.map((ln) => ({
+            id: ln.id ?? undefined,
+            componentId: ln.componentId,
+            qtyPerBatch: Number(ln.qtyPerBatch),
+            allowancePct: Number(ln.allowancePct || 0),
+            supplySource: ln.supplySource,
+            alternativeGroup: ln.alternativeGroup.trim() || null,
+            notes: ln.notes.trim() || null,
+            uom: ln.uom,
+          })),
+        }),
+      });
+      setBomEditBaseJson(serializeBomEditDraft(bomEditHeader, bomEditLines));
+      setBomAddLineOpen(false);
+      onImportComplete?.();
+      if (res.changeCount > 0) {
+        onToast?.(
+          'ok',
+          t('bom.edit.saveSuccess', { code: selectedBom.code, count: res.changeCount })
+        );
+      } else {
+        onToast?.('ok', t('bom.edit.noChanges'));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('bom.edit.saveError');
+      setBomEditError(msg);
+      onToast?.('err', msg);
+    } finally {
+      setBomEditSaving(false);
+    }
+  };
+
+  const handleBomSaveClick = () => {
+    if (selectedBomDraftMoCount > 0) {
+      setBomDraftMoModalOpen(true);
+      return;
+    }
+    void performBomSave();
+  };
+
+  const moveBomLine = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || toIdx < 0 || toIdx >= bomEditLines.length) return;
+    setBomEditLines((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+  };
 
   const handleBomArchiveToggle = async (action: 'archive' | 'unarchive') => {
     if (!selectedBom || !getToken || bomActionBusy) return;
@@ -1498,7 +1797,7 @@ export function OdooManufacturingView({
             {canCreateMo && subMenu === 'bom' && (
               <button
                 type="button"
-                onClick={onOpenNewBom}
+                onClick={() => requestBomNavigation(onOpenNewBom)}
                 style={{ backgroundColor: accentColor }}
                 className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
               >
@@ -1527,12 +1826,14 @@ export function OdooManufacturingView({
             <div className="flex items-center gap-1.5 text-sm min-w-0">
               <button
                 type="button"
-                onClick={() => {
-                  setViewMode('list');
-                  setSelectedMoId(null);
-                  setSelectedBomId(null);
-                  setBomNavContext(null);
-                }}
+                onClick={() =>
+                  requestBomNavigation(() => {
+                    setViewMode('list');
+                    setSelectedMoId(null);
+                    setSelectedBomId(null);
+                    setBomNavContext(null);
+                  })
+                }
                 className={`font-semibold truncate ${
                   viewMode === 'form'
                     ? 'text-[#017E84] dark:text-teal-300 hover:underline'
@@ -1792,6 +2093,34 @@ export function OdooManufacturingView({
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 flex-wrap justify-end">
             {subMenu === 'bom' && viewMode === 'form' && selectedBom && (
               <>
+                {isBomDirty && (
+                  <div className="flex items-center gap-1.5 mr-1">
+                    <button
+                      type="button"
+                      disabled={bomEditSaving}
+                      onClick={handleBomSaveClick}
+                      style={{ backgroundColor: accentColor }}
+                      className="px-3 py-1.5 text-xs font-semibold text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap hover:opacity-95 disabled:opacity-60 shadow-xs"
+                    >
+                      {bomEditSaving ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      <span>{bomEditSaving ? t('bom.edit.saving') : t('bom.edit.save')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bomEditSaving}
+                      onClick={handleBomDiscard}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{t('bom.edit.discard')}</span>
+                    </button>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -1880,7 +2209,9 @@ export function OdooManufacturingView({
                         disabled={bomNavIndex <= 0}
                         onClick={() => {
                           if (bomNavIndex > 0) {
-                            setSelectedBomId(bomNavContext.ids[bomNavIndex - 1]);
+                            requestBomNavigation(() =>
+                              setSelectedBomId(bomNavContext.ids[bomNavIndex - 1])
+                            );
                           }
                         }}
                         aria-label={t('bom.detail.prevRecord')}
@@ -1894,7 +2225,9 @@ export function OdooManufacturingView({
                         disabled={bomNavIndex >= bomNavContext.ids.length - 1}
                         onClick={() => {
                           if (bomNavIndex < bomNavContext.ids.length - 1) {
-                            setSelectedBomId(bomNavContext.ids[bomNavIndex + 1]);
+                            requestBomNavigation(() =>
+                              setSelectedBomId(bomNavContext.ids[bomNavIndex + 1])
+                            );
                           }
                         }}
                         aria-label={t('bom.detail.nextRecord')}
@@ -1912,12 +2245,14 @@ export function OdooManufacturingView({
             {viewMode === 'form' && (
               <button
                 type="button"
-                onClick={() => {
-                  setViewMode('list');
-                  setSelectedMoId(null);
-                  setSelectedBomId(null);
-                  setBomNavContext(null);
-                }}
+                onClick={() =>
+                  requestBomNavigation(() => {
+                    setViewMode('list');
+                    setSelectedMoId(null);
+                    setSelectedBomId(null);
+                    setBomNavContext(null);
+                  })
+                }
                 className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md inline-flex items-center gap-1.5"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -2867,6 +3202,28 @@ export function OdooManufacturingView({
                 )}
 
                 <div className="bg-white border border-slate-300 rounded shadow-xs p-6 sm:p-8 print:border-0 print:shadow-none print:p-0">
+                  {bomIsArchived && (
+                    <div className="mb-4 px-3 py-2 rounded border border-amber-200 bg-amber-50 text-amber-900 text-xs flex items-center gap-2 print:hidden">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t('bom.edit.archivedReadOnly')}</span>
+                    </div>
+                  )}
+                  {bomEditError && (
+                    <div className="mb-4 px-3 py-2.5 rounded border border-rose-200 bg-rose-50 text-rose-800 text-xs flex items-start justify-between gap-2 print:hidden">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                        <span>{bomEditError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBomEditError(null)}
+                        className="text-rose-500 hover:text-rose-700"
+                        aria-label={t('common.close')}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs text-slate-500 font-medium">Bill of Materials</div>
@@ -2874,23 +3231,30 @@ export function OdooManufacturingView({
                         {selectedBom.code} — {productMap.get(selectedBom.productId)?.name}
                       </h2>
                     </div>
-                    <span
-                      className={`px-3 py-1 rounded text-xs font-semibold border ${
-                        selectedBom.isActive !== false
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                          : 'bg-slate-100 border-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {selectedBom.version || 'v1.0'} ·{' '}
-                      {selectedBom.isActive !== false
-                        ? t('manufacturing.view.bomActiveVersion')
-                        : selectedBom.versionStatus || t('manufacturing.view.bomArchived')}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {isBomDirty && (
+                        <span className="px-2.5 py-1 rounded text-[11px] font-semibold bg-amber-50 border border-amber-200 text-amber-800 print:hidden">
+                          {t('bom.edit.unsavedBadge')}
+                        </span>
+                      )}
+                      <span
+                        className={`px-3 py-1 rounded text-xs font-semibold border ${
+                          selectedBom.isActive !== false && !bomIsArchived
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-slate-100 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {selectedBom.version || 'v1.0'} ·{' '}
+                        {selectedBom.isActive !== false && !bomIsArchived
+                          ? t('manufacturing.view.bomActiveVersion')
+                          : selectedBom.versionStatus || t('manufacturing.view.bomArchived')}
+                      </span>
+                    </div>
                   </div>
                   <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-3 text-xs">
                     {/* Left column: Product, Quantity (Batch Basis), Reference, Company */}
                     <div className="space-y-3">
-                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
                         <span className="font-semibold text-slate-700">{t('manufacturing.view.colProduct')}</span>
                         <span className="col-span-2 text-[#017E84] font-medium">
                           {productMap.get(selectedBom.productId)?.sku ? (
@@ -2901,20 +3265,43 @@ export function OdooManufacturingView({
                           {productMap.get(selectedBom.productId)?.name}
                         </span>
                       </div>
-                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
                         <span className="font-semibold text-slate-700">{t('manufacturing.view.bomColBatchBasis')}</span>
-                        <span className="col-span-2 font-mono tabular-nums">
-                          {formatQty(selectedBom.batchSize)}{' '}
-                          {productMap.get(selectedBom.productId)?.uom}
-                        </span>
+                        <div className="col-span-2 flex items-center gap-2">
+                          {canEditSelectedBom && bomEditHeader ? (
+                            <>
+                              <input
+                                type="number"
+                                min="0.01"
+                                step="any"
+                                aria-label={t('manufacturing.view.bomColBatchBasis')}
+                                value={bomEditHeader.batchSize}
+                                onChange={(e) =>
+                                  setBomEditHeader((prev) =>
+                                    prev ? { ...prev, batchSize: e.target.value } : prev
+                                  )
+                                }
+                                className="w-28 px-2 py-1 border border-slate-300 rounded bg-white font-mono text-right tabular-nums text-xs print:border-0 print:px-0"
+                              />
+                              <span className="text-slate-600">
+                                {productMap.get(selectedBom.productId)?.uom}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="font-mono tabular-nums">
+                              {formatQty(selectedBom.batchSize)}{' '}
+                              {productMap.get(selectedBom.productId)?.uom}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
                         <span className="font-semibold text-slate-700">{t('bom.detail.reference')}</span>
                         <span className="col-span-2 font-mono font-medium text-slate-900">
                           {selectedBom.code}
                         </span>
                       </div>
-                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
                         <span className="font-semibold text-slate-700">{t('bom.detail.company')}</span>
                         <span className="col-span-2 text-slate-800">
                           {(() => {
@@ -2936,30 +3323,33 @@ export function OdooManufacturingView({
                       <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
                         <span className="font-semibold text-slate-700">{t('manufacturing.view.bomTypeLabel')}</span>
                         <div className="col-span-2 flex flex-wrap items-center gap-2">
-                          {onUpdateBomType && !isTradingCompany ? (
+                          {canEditSelectedBom && bomEditHeader ? (
                             <>
                               <select
                                 aria-label={t('manufacturing.view.bomTypeLabel')}
-                                value={
-                                  selectedBom.bomType === 'kit' ||
-                                  selectedBom.bomType === 'subcontract'
-                                    ? selectedBom.bomType
-                                    : 'manufacture'
-                                }
-                                disabled={busyId === `bom-type-${selectedBom.id}`}
+                                value={bomEditHeader.bomType}
                                 onChange={(e) =>
-                                  onUpdateBomType(selectedBom.id, {
-                                    bomType: e.target.value as 'manufacture' | 'kit' | 'subcontract',
-                                    subcontractVendorId: selectedBom.subcontractVendorId ?? null,
-                                  })
+                                  setBomEditHeader((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          bomType: e.target.value as
+                                            | 'manufacture'
+                                            | 'kit'
+                                            | 'subcontract',
+                                        }
+                                      : prev
+                                  )
                                 }
                                 className="px-2 py-1 border border-slate-300 rounded bg-white text-xs font-medium text-slate-800 print:border-0 print:px-0 print:appearance-none"
                               >
                                 <option value="manufacture">Manufacture</option>
                                 <option value="kit">Kit (Phantom)</option>
-                                <option value="subcontract">Subcontract</option>
+                                {selectedBom.bomType === 'subcontract' && (
+                                  <option value="subcontract">Subcontract</option>
+                                )}
                               </select>
-                              {selectedBom.bomType === 'subcontract' && (
+                              {onUpdateBomType && selectedBom.bomType === 'subcontract' && (
                                 <div className="min-w-[200px] print:hidden">
                                   <OdooMany2One<LookupPartnerItem>
                                     entity="partners"
@@ -2996,19 +3386,97 @@ export function OdooManufacturingView({
                           )}
                         </div>
                       </div>
-                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
                         <span className="font-semibold text-slate-700">{t('manufacturing.bom.ownerClient')}</span>
-                        <span className="col-span-2">
-                          {selectedBom.clientId
-                            ? partnerMap.get(selectedBom.clientId)?.name
-                            : t('manufacturing.bom.generalFormula')}
-                        </span>
+                        <div className="col-span-2">
+                          {canEditSelectedBom && bomEditHeader ? (
+                            <OdooMany2One<LookupPartnerItem>
+                              entity="partners"
+                              source="manufacturing"
+                              value={bomEditHeader.clientId}
+                              selectedLabel={
+                                bomEditHeader.clientId
+                                  ? partnerMap.get(bomEditHeader.clientId)?.name || ''
+                                  : ''
+                              }
+                              allowClear
+                              placeholder={t('bom.edit.clientGeneralOpt')}
+                              onChange={(id) =>
+                                setBomEditHeader((prev) =>
+                                  prev ? { ...prev, clientId: id ?? null } : prev
+                                )
+                              }
+                              getLabel={(p) => p.name}
+                              getSublabel={(p) => p.city || p.partnerType}
+                              inputClassName="w-full px-2 py-1 border border-slate-300 rounded bg-white text-xs text-slate-800 print:border-0 print:px-0"
+                            />
+                          ) : (
+                            <span>
+                              {selectedBom.clientId
+                                ? partnerMap.get(selectedBom.clientId)?.name
+                                : t('manufacturing.bom.generalFormula')}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
+                      <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
                         <span className="font-semibold text-slate-700">{t('manufacturing.view.bomDosageAndBpom')}</span>
-                        <span className="col-span-2">
-                          {selectedBom.dosageForm} · {selectedBom.bpomStatus}
-                        </span>
+                        <div className="col-span-2 flex flex-wrap items-center gap-2">
+                          {canEditSelectedBom && bomEditHeader ? (
+                            <>
+                              <select
+                                aria-label={t('manufacturing.bom.dosageForm')}
+                                value={bomEditHeader.dosageForm}
+                                onChange={(e) =>
+                                  setBomEditHeader((prev) =>
+                                    prev ? { ...prev, dosageForm: e.target.value } : prev
+                                  )
+                                }
+                                className="px-2 py-1 border border-slate-300 rounded bg-white text-xs text-slate-800 print:border-0 print:px-0 print:appearance-none"
+                              >
+                                {!(BOM_DOSAGE_FORMS as readonly string[]).includes(
+                                  bomEditHeader.dosageForm
+                                ) && (
+                                  <option value={bomEditHeader.dosageForm}>
+                                    {bomEditHeader.dosageForm}
+                                  </option>
+                                )}
+                                {BOM_DOSAGE_FORMS.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                              <select
+                                aria-label={t('manufacturing.bom.bpomStatus')}
+                                value={bomEditHeader.bpomStatus}
+                                onChange={(e) =>
+                                  setBomEditHeader((prev) =>
+                                    prev ? { ...prev, bpomStatus: e.target.value } : prev
+                                  )
+                                }
+                                className="px-2 py-1 border border-slate-300 rounded bg-white text-xs text-slate-800 print:border-0 print:px-0 print:appearance-none"
+                              >
+                                {!(BOM_BPOM_STATUSES as readonly string[]).includes(
+                                  bomEditHeader.bpomStatus
+                                ) && (
+                                  <option value={bomEditHeader.bpomStatus}>
+                                    {bomEditHeader.bpomStatus}
+                                  </option>
+                                )}
+                                {BOM_BPOM_STATUSES.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            </>
+                          ) : (
+                            <span>
+                              {selectedBom.dosageForm} · {selectedBom.bpomStatus}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -3176,35 +3644,120 @@ export function OdooManufacturingView({
                     <table className="w-full text-left border-collapse text-xs mt-3">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500 font-semibold">
+                          {canEditSelectedBom && <th className="py-2 pr-2 w-12 print:hidden" />}
                           <th className="py-2 pr-4">{t('manufacturing.bom.component')}</th>
                           <th className="py-2 px-4">{t('manufacturing.view.bomSupplySource')}</th>
                           <th className="py-2 px-4">{t('manufacturing.view.bomAltGroup')}</th>
                           <th className="py-2 px-4 text-right">{t('manufacturing.view.bomDosageAmount')}</th>
                           <th className="py-2 px-4 text-right">{t('manufacturing.view.bomAllowancePct')}</th>
                           <th className="py-2 pl-4 text-right">{t('manufacturing.view.bomFactoryCost')}</th>
+                          {canEditSelectedBom && <th className="py-2 pl-2 w-8 print:hidden" />}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {data.bomLines
-                          .filter((l) => l.bomId === selectedBom.id)
-                          .map((line) => {
-                            const comp = productMap.get(line.componentId);
-                            const isClient = line.supplySource === 'client_provided';
-                            const isTradingOwned = line.supplySource === 'trading_owned';
-                            const cost =
-                              isClient || isTradingOwned
-                                ? 0
-                                : Math.round(Number(line.qtyPerBatch) * (comp?.unitCost || 0));
-                            const altVal =
-                              altGroupDraft[line.id] !== undefined
-                                ? altGroupDraft[line.id]
-                                : line.alternativeGroup || '';
-                            return (
-                              <tr key={line.id}>
-                                <td className="py-2.5 pr-4 font-medium text-slate-900">
-                                  {comp?.name}
+                        {bomEditLines.map((line, idx) => {
+                          const comp = productMap.get(line.componentId);
+                          const unitCost = comp?.unitCost ?? line.unitCost ?? 0;
+                          const displaySku = comp?.sku || line.sku;
+                          const displayName = comp?.name || line.name;
+                          const displayUom = comp?.uom || line.uom;
+                          const qtyNum = Number(line.qtyPerBatch || 0);
+                          const isClient = line.supplySource === 'client_provided';
+                          const isTradingOwned = line.supplySource === 'trading_owned';
+                          const cost =
+                            isClient || isTradingOwned
+                              ? 0
+                              : Math.round((Number.isFinite(qtyNum) ? qtyNum : 0) * unitCost);
+                          return (
+                            <tr
+                              key={line.key}
+                              draggable={canEditSelectedBom}
+                              onDragStart={() => {
+                                if (canEditSelectedBom) setBomDragIndex(idx);
+                              }}
+                              onDragOver={(e) => {
+                                if (canEditSelectedBom) e.preventDefault();
+                              }}
+                              onDrop={() => {
+                                if (canEditSelectedBom && bomDragIndex !== null) {
+                                  moveBomLine(bomDragIndex, idx);
+                                  setBomDragIndex(null);
+                                }
+                              }}
+                              onDragEnd={() => setBomDragIndex(null)}
+                              className={bomDragIndex === idx ? 'bg-slate-100/80 opacity-70' : ''}
+                            >
+                              {canEditSelectedBom && (
+                                <td className="py-2 pr-2 align-middle print:hidden">
+                                  <div className="flex items-center gap-0.5 text-slate-400">
+                                    <span
+                                      title={t('bom.edit.dragHandle')}
+                                      className="cursor-grab active:cursor-grabbing hover:text-slate-600"
+                                    >
+                                      <GripVertical className="w-3.5 h-3.5" />
+                                    </span>
+                                    <div className="flex flex-col">
+                                      <button
+                                        type="button"
+                                        disabled={idx === 0}
+                                        onClick={() => moveBomLine(idx, idx - 1)}
+                                        aria-label={t('bom.edit.moveUp')}
+                                        title={t('bom.edit.moveUp')}
+                                        className="hover:text-slate-700 disabled:opacity-25 leading-none"
+                                      >
+                                        <ArrowUp className="w-2.5 h-2.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={idx === bomEditLines.length - 1}
+                                        onClick={() => moveBomLine(idx, idx + 1)}
+                                        aria-label={t('bom.edit.moveDown')}
+                                        title={t('bom.edit.moveDown')}
+                                        className="hover:text-slate-700 disabled:opacity-25 leading-none"
+                                      >
+                                        <ArrowDown className="w-2.5 h-2.5" />
+                                      </button>
+                                    </div>
+                                  </div>
                                 </td>
-                                <td className="py-2.5 px-4">
+                              )}
+                              <td className="py-2.5 pr-4 font-medium text-slate-900">
+                                {displaySku ? (
+                                  <span className="font-mono text-slate-500 mr-1">
+                                    [{displaySku}]
+                                  </span>
+                                ) : null}
+                                {displayName}
+                              </td>
+                              <td className="py-2.5 px-4">
+                                {canEditSelectedBom ? (
+                                  <select
+                                    aria-label={t('manufacturing.view.bomSupplySource')}
+                                    value={line.supplySource}
+                                    onChange={(e) => {
+                                      const val = e.target.value as
+                                        | 'factory_stock'
+                                        | 'client_provided'
+                                        | 'trading_owned';
+                                      setBomEditLines((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, supplySource: val } : row
+                                        )
+                                      );
+                                    }}
+                                    className="px-1.5 py-1 border border-slate-200 rounded bg-white text-[11px] font-medium text-slate-800 print:border-0 print:px-0 print:appearance-none"
+                                  >
+                                    <option value="factory_stock">
+                                      {t('manufacturing.bom.sourceFactory')}
+                                    </option>
+                                    <option value="client_provided">
+                                      {t('manufacturing.bom.sourceClient')}
+                                    </option>
+                                    <option value="trading_owned">
+                                      {t('manufacturing.view.bomSourceTrading')}
+                                    </option>
+                                  </select>
+                                ) : (
                                   <span
                                     className={
                                       isClient
@@ -3220,54 +3773,170 @@ export function OdooManufacturingView({
                                         ? t('manufacturing.view.bomSourceTrading')
                                         : t('manufacturing.bom.sourceFactory')}
                                   </span>
-                                </td>
-                                <td className="py-2.5 px-4">
-                                  {onUpdateBomLineAlternativeGroup && !isTradingCompany ? (
-                                    <div className="flex items-center gap-1">
-                                      <input
-                                        type="text"
-                                        value={altVal}
-                                        onChange={(e) =>
-                                          setAltGroupDraft((prev) => ({
-                                            ...prev,
-                                            [line.id]: e.target.value,
-                                          }))
-                                        }
-                                        onBlur={() => {
-                                          const trimmed = altVal.trim();
-                                          if (trimmed !== (line.alternativeGroup || '')) {
-                                            onUpdateBomLineAlternativeGroup(
-                                              line.id,
-                                              trimmed || null
-                                            );
-                                          }
-                                        }}
-                                        placeholder={t('manufacturing.view.bomAltPlaceholder')}
-                                        className="w-28 px-1.5 py-0.5 border border-slate-200 rounded text-[11px] font-mono"
-                                      />
-                                    </div>
-                                  ) : (
-                                    <span className="font-mono text-[11px] text-slate-600">
-                                      {line.alternativeGroup || '—'}
+                                )}
+                              </td>
+                              <td className="py-2.5 px-4">
+                                {canEditSelectedBom ? (
+                                  <input
+                                    type="text"
+                                    value={line.alternativeGroup}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setBomEditLines((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, alternativeGroup: val } : row
+                                        )
+                                      );
+                                    }}
+                                    placeholder={t('manufacturing.view.bomAltPlaceholder')}
+                                    className="w-28 px-1.5 py-1 border border-slate-200 rounded text-[11px] font-mono bg-white print:border-0 print:px-0"
+                                  />
+                                ) : (
+                                  <span className="font-mono text-[11px] text-slate-600">
+                                    {line.alternativeGroup || '—'}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                {canEditSelectedBom ? (
+                                  <div className="inline-flex items-center justify-end gap-1.5">
+                                    <input
+                                      type="number"
+                                      min="0.001"
+                                      step="any"
+                                      aria-label={t('manufacturing.view.bomDosageAmount')}
+                                      value={line.qtyPerBatch}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setBomEditLines((prev) =>
+                                          prev.map((row, i) =>
+                                            i === idx ? { ...row, qtyPerBatch: val } : row
+                                          )
+                                        );
+                                      }}
+                                      className="w-24 px-1.5 py-1 border border-slate-200 rounded bg-white text-right text-[11px] font-mono print:border-0 print:px-0"
+                                    />
+                                    <span className="text-slate-500 font-sans text-[11px]">
+                                      {displayUom}
                                     </span>
-                                  )}
+                                  </div>
+                                ) : (
+                                  <>
+                                    {formatQty(line.qtyPerBatch)} {displayUom}
+                                  </>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
+                                {canEditSelectedBom ? (
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      max="100"
+                                      step="0.01"
+                                      aria-label={t('manufacturing.view.bomAllowancePct')}
+                                      value={line.allowancePct}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setBomEditLines((prev) =>
+                                          prev.map((row, i) =>
+                                            i === idx ? { ...row, allowancePct: val } : row
+                                          )
+                                        );
+                                      }}
+                                      className="w-16 px-1.5 py-1 border border-slate-200 rounded bg-white text-right text-[11px] font-mono print:border-0 print:px-0"
+                                    />
+                                    <span>%</span>
+                                  </div>
+                                ) : (
+                                  <>{Number(line.allowancePct || 0).toFixed(2)}%</>
+                                )}
+                              </td>
+                              <td className="py-2.5 pl-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                {isClient
+                                  ? t('manufacturing.view.bomCostClientZero')
+                                  : isTradingOwned
+                                    ? t('manufacturing.view.bomCostTradingZero')
+                                    : formatIDR(cost)}
+                              </td>
+                              {canEditSelectedBom && (
+                                <td className="py-2 pl-2 text-right print:hidden">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setBomEditLines((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    aria-label={t('bom.edit.removeLine')}
+                                    title={t('bom.edit.removeLine')}
+                                    className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
                                 </td>
-                                <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                                  {formatQty(line.qtyPerBatch)} {comp?.uom}
-                                </td>
-                                <td className="py-2.5 px-4 text-right font-mono tabular-nums text-amber-700">
-                                  {Number(line.allowancePct || 0).toFixed(2)}%
-                                </td>
-                                <td className="py-2.5 pl-4 text-right font-mono tabular-nums">
-                                  {isClient
-                                    ? t('manufacturing.view.bomCostClientZero')
-                                    : isTradingOwned
-                                      ? t('manufacturing.view.bomCostTradingZero')
-                                      : formatIDR(cost)}
-                                </td>
-                              </tr>
-                            );
-                          })}
+                              )}
+                            </tr>
+                          );
+                        })}
+                        {canEditSelectedBom && (
+                          <tr className="print:hidden">
+                            <td colSpan={8} className="py-2.5">
+                              {bomAddLineOpen ? (
+                                <div className="flex flex-wrap items-center gap-2 max-w-lg">
+                                  <div className="flex-1 min-w-[260px]">
+                                    <OdooMany2One<LookupProductItem>
+                                      entity="products"
+                                      source="manufacturing"
+                                      value={null}
+                                      placeholder={t('bom.edit.selectComponentPh')}
+                                      onChange={(_id, item) => {
+                                        if (!item) return;
+                                        const seq = bomLineKeySeqRef.current++;
+                                        setBomEditLines((prev) => [
+                                          ...prev,
+                                          {
+                                            key: `new-${seq}-${item.id}`,
+                                            id: null,
+                                            componentId: item.id,
+                                            sku: item.sku || '',
+                                            name: item.name,
+                                            uom: item.uom || '',
+                                            unitCost: Number(item.unitCost || 0),
+                                            qtyPerBatch: '1',
+                                            allowancePct: '0',
+                                            supplySource: 'factory_stock',
+                                            alternativeGroup: '',
+                                            notes: '',
+                                          },
+                                        ]);
+                                        setBomAddLineOpen(false);
+                                      }}
+                                      getLabel={(p) => `[${p.sku}] ${p.name}`}
+                                      getSublabel={(p) => p.uom}
+                                      inputClassName="w-full px-2.5 py-1.5 border border-[#017E84]/60 rounded bg-white text-xs text-slate-900"
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setBomAddLineOpen(false)}
+                                    className="px-2.5 py-1.5 text-xs text-slate-600 border border-slate-300 rounded hover:bg-slate-50"
+                                  >
+                                    {t('bom.edit.cancelAddLine')}
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setBomAddLineOpen(true)}
+                                  style={{ color: accentColor }}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold hover:underline"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>{t('bom.edit.addLine')}</span>
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -3898,15 +4567,14 @@ export function OdooManufacturingView({
                           ] as const
                         ).map((opt) => {
                           const currentMode =
-                            selectedBom.consumption === 'warning' ||
-                            selectedBom.consumption === 'strict'
-                              ? selectedBom.consumption
-                              : 'flexible';
+                            canEditSelectedBom && bomEditHeader
+                              ? bomEditHeader.consumption
+                              : selectedBom.consumption === 'warning' ||
+                                  selectedBom.consumption === 'strict'
+                                ? selectedBom.consumption
+                                : 'flexible';
                           const checked = currentMode === opt.value;
-                          const disabled =
-                            !onUpdateBomConsumption ||
-                            isTradingCompany ||
-                            busyId === `bom-cons-${selectedBom.id}`;
+                          const disabled = !canEditSelectedBom;
                           return (
                             <label
                               key={opt.value}
@@ -3923,8 +4591,10 @@ export function OdooManufacturingView({
                                 checked={checked}
                                 disabled={disabled}
                                 onChange={() => {
-                                  if (onUpdateBomConsumption) {
-                                    onUpdateBomConsumption(selectedBom.id, opt.value);
+                                  if (canEditSelectedBom) {
+                                    setBomEditHeader((prev) =>
+                                      prev ? { ...prev, consumption: opt.value } : prev
+                                    );
                                   }
                                 }}
                                 className="mt-0.5 accent-[#714B67]"
@@ -3959,24 +4629,42 @@ export function OdooManufacturingView({
                         <tbody className="divide-y divide-slate-100">
                           {(data.bomChangeLogs || [])
                             .filter((lg) => lg.bomId === selectedBom.id)
-                            .slice(0, 20)
-                            .map((lg) => (
-                              <tr key={lg.id}>
-                                <td className="py-2 pr-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
-                                  {lg.changedAt ? formatDate(lg.changedAt) : '—'}
-                                </td>
-                                <td className="py-2 px-3 text-slate-800">
-                                  {lg.changedByName || `User #${lg.changedByUserId ?? lg.userId}`}
-                                </td>
-                                <td className="py-2 px-3 font-mono text-[11px] text-indigo-700">
-                                  {lg.fieldName}
-                                </td>
-                                <td className="py-2 px-3 text-slate-500">{lg.oldValue || '—'}</td>
-                                <td className="py-2 pl-3 font-medium text-slate-900">
-                                  {lg.newValue || lg.summary || '—'}
-                                </td>
-                              </tr>
-                            ))}
+                            .slice(0, 50)
+                            .map((lg) => {
+                              const badgeCls =
+                                lg.fieldName === 'Component +'
+                                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                  : lg.fieldName === 'Component -'
+                                    ? 'text-rose-700 bg-rose-50 border-rose-200'
+                                    : lg.fieldName === 'Component ~'
+                                      ? 'text-amber-800 bg-amber-50 border-amber-200'
+                                      : lg.fieldName === 'Component Order'
+                                        ? 'text-indigo-700 bg-indigo-50 border-indigo-200'
+                                        : 'text-slate-700 bg-slate-50 border-slate-200';
+                              return (
+                                <tr key={lg.id} className="align-top">
+                                  <td className="py-2 pr-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                                    {lg.changedAt ? formatDate(lg.changedAt) : '—'}
+                                  </td>
+                                  <td className="py-2 px-3 text-slate-800 whitespace-nowrap">
+                                    {lg.changedByName || `User #${lg.changedByUserId ?? lg.userId}`}
+                                  </td>
+                                  <td className="py-2 px-3 whitespace-nowrap">
+                                    <span
+                                      className={`inline-block px-1.5 py-0.5 rounded border font-medium text-[10px] ${badgeCls}`}
+                                    >
+                                      {lg.fieldName}
+                                    </span>
+                                  </td>
+                                  <td className="py-2 px-3 text-slate-500 break-words max-w-[260px]">
+                                    {lg.oldValue || '—'}
+                                  </td>
+                                  <td className="py-2 pl-3 font-medium text-slate-900 break-words max-w-[280px]">
+                                    {lg.newValue || lg.summary || '—'}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           {(data.bomChangeLogs || []).filter((lg) => lg.bomId === selectedBom.id)
                             .length === 0 && (
                             <tr>
@@ -3990,6 +4678,104 @@ export function OdooManufacturingView({
                     </div>
                   </div>
                 </div>
+
+                {bomDraftMoModalOpen && (
+                  <div
+                    className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 print:hidden"
+                    onClick={() => {
+                      if (!bomEditSaving) setBomDraftMoModalOpen(false);
+                    }}
+                  >
+                    <div
+                      className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xl overflow-hidden"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <h2 className="text-sm font-semibold">
+                            {t('bom.edit.draftMoWarningTitle')}
+                          </h2>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setBomDraftMoModalOpen(false)}
+                          className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                          aria-label={t('common.cancel')}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="px-5 py-4 space-y-2.5 text-xs text-slate-700 dark:text-slate-200">
+                        <p className="font-semibold text-amber-900 dark:text-amber-200 leading-relaxed">
+                          {t('bom.edit.draftMoWarning', { count: selectedBomDraftMoCount })}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                          {t('bom.edit.draftMoConfirmedNote')}
+                        </p>
+                      </div>
+                      <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setBomDraftMoModalOpen(false)}
+                          className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded"
+                        >
+                          {t('common.cancel')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={bomEditSaving}
+                          onClick={() => void performBomSave()}
+                          style={{ backgroundColor: accentColor }}
+                          className="px-3.5 py-1.5 text-xs font-semibold text-white rounded hover:opacity-95 disabled:opacity-50"
+                        >
+                          {t('bom.edit.draftMoProceedBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {bomPendingNav && (
+                  <div
+                    className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 print:hidden"
+                    onClick={() => setBomPendingNav(null)}
+                  >
+                    <div
+                      className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xl overflow-hidden"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center gap-2 text-amber-700 dark:text-amber-400">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <h2 className="text-sm font-semibold">{t('bom.edit.unsavedTitle')}</h2>
+                      </div>
+                      <div className="px-5 py-4 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                        {t('bom.edit.unsavedMessage')}
+                      </div>
+                      <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setBomPendingNav(null)}
+                          className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded"
+                        >
+                          {t('bom.edit.unsavedStay')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const fn = bomPendingNav;
+                            setBomPendingNav(null);
+                            handleBomDiscard();
+                            fn();
+                          }}
+                          className="px-3.5 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded"
+                        >
+                          {t('bom.edit.unsavedLeave')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {bomDeleteConfirmOpen && (
                   <div

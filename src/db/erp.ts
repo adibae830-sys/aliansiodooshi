@@ -2103,11 +2103,16 @@ export async function getErpWorkspace(
         need.bomLines && visibleBomIds.length > 0
           ? timeAsync('q_bom_lines', () =>
               mcReady
-                ? db.select().from(bomLines).where(inArray(bomLines.bomId, visibleBomIds))
+                ? db
+                    .select()
+                    .from(bomLines)
+                    .where(inArray(bomLines.bomId, visibleBomIds))
+                    .orderBy(asc(bomLines.id))
                 : db
                     .select(LEGACY_BOM_LINE_COLS)
                     .from(bomLines)
                     .where(inArray(bomLines.bomId, visibleBomIds))
+                    .orderBy(asc(bomLines.id))
                     .then((rows) => rows.map(normalizeLegacyBomLine))
             )
           : Promise.resolve([]),

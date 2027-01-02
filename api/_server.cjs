@@ -18383,7 +18383,7 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
           ) : Promise.resolve(void 0),
           () => need.bomLines && visibleBomIds.length > 0 ? timeAsync(
             "q_bom_lines",
-            () => mcReady ? db.select().from(bomLines).where((0, import_drizzle_orm13.inArray)(bomLines.bomId, visibleBomIds)) : db.select(LEGACY_BOM_LINE_COLS).from(bomLines).where((0, import_drizzle_orm13.inArray)(bomLines.bomId, visibleBomIds)).then((rows) => rows.map(normalizeLegacyBomLine))
+            () => mcReady ? db.select().from(bomLines).where((0, import_drizzle_orm13.inArray)(bomLines.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm13.asc)(bomLines.id)) : db.select(LEGACY_BOM_LINE_COLS).from(bomLines).where((0, import_drizzle_orm13.inArray)(bomLines.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm13.asc)(bomLines.id)).then((rows) => rows.map(normalizeLegacyBomLine))
           ) : Promise.resolve([]),
           () => mcReady && need.purchaseOrderLines && visiblePoIds.length > 0 ? timeAsync(
             "q_purchase_order_lines",
@@ -33632,6 +33632,439 @@ function allocateDuplicateBomCode(baseCode, existingCodesLower) {
   }
   return `${stem}-COPY-${suffix}`;
 }
+var VALID_BOM_SUPPLY_SOURCES = /* @__PURE__ */ new Set([
+  "factory_stock",
+  "client_provided",
+  "trading_owned"
+]);
+var VALID_BOM_CONSUMPTIONS = /* @__PURE__ */ new Set(["flexible", "warning", "strict"]);
+function isBomReadOnlyForEdit(versionStatus) {
+  return String(versionStatus || "").trim().toLowerCase() === "archived";
+}
+function formatBomProdLabel(productId, productsById) {
+  const p = productsById.get(productId);
+  if (!p) return `Komponen #${productId}`;
+  const sku = String(p.sku || "").trim();
+  return sku ? `[${sku}] ${p.name}` : p.name;
+}
+function formatBomConsumptionLabel(mode) {
+  const m = String(mode || "flexible").toLowerCase();
+  if (m === "warning") return "Allowed with warning";
+  if (m === "strict") return "Blocked";
+  return "Allowed";
+}
+function formatBomSupplySourceLabel(src) {
+  const s = String(src || "factory_stock").toLowerCase();
+  if (s === "client_provided") return "Client Provided";
+  if (s === "trading_owned") return "Trading Owned";
+  return "Factory Stock";
+}
+function formatBomQtyNum(val) {
+  if (!Number.isFinite(val)) return "0";
+  return Number(val.toFixed(3)).toString();
+}
+function validateBomEditPayload(ctx, rawBody) {
+  if (isBomReadOnlyForEdit(ctx.currentVersionStatus)) {
+    return {
+      ok: false,
+      status: 409,
+      code: "BOM_ARCHIVED_READONLY",
+      messageKey: "err.bom.archivedReadOnly",
+      error: "BoM yang berstatus Archived bersifat hanya-baca dan tidak dapat diubah."
+    };
+  }
+  const out = {};
+  if (Object.prototype.hasOwnProperty.call(rawBody, "batchSize")) {
+    const qty = Number(rawBody.batchSize);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_BATCH_SIZE",
+        messageKey: "err.bom.invalidBatchSize",
+        error: "Quantity (batch basis) harus lebih besar dari 0."
+      };
+    }
+    out.batchSize = Number(qty.toFixed(2));
+  }
+  if (Object.prototype.hasOwnProperty.call(rawBody, "bomType")) {
+    const nextType = String(rawBody.bomType || "").trim().toLowerCase();
+    const curType = String(ctx.currentBomType || "manufacture").trim().toLowerCase();
+    const allowed = nextType === "manufacture" || nextType === "kit" || nextType === "subcontract" && curType === "subcontract";
+    if (!allowed) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_BOM_TYPE",
+        messageKey: "err.bom.invalidBomType",
+        error: "BoM Type harus manufacture atau kit."
+      };
+    }
+    out.bomType = nextType;
+  }
+  if (Object.prototype.hasOwnProperty.call(rawBody, "clientId")) {
+    if (rawBody.clientId === null || rawBody.clientId === "" || rawBody.clientId === void 0) {
+      out.clientId = null;
+    } else {
+      const cid = Number(rawBody.clientId);
+      if (!Number.isInteger(cid) || cid <= 0) {
+        return {
+          ok: false,
+          status: 400,
+          code: "INVALID_CLIENT_ID",
+          messageKey: "err.bom.invalidClient",
+          error: "Client owner tidak valid."
+        };
+      }
+      out.clientId = cid;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(rawBody, "dosageForm")) {
+    const rawDosage = String(rawBody.dosageForm || "").trim();
+    const curDosage = String(ctx.currentDosageForm || "").trim();
+    const matched = BOM_DOSAGE_FORM_OPTIONS.find(
+      (opt) => opt.toLowerCase() === rawDosage.toLowerCase()
+    );
+    if (matched) {
+      out.dosageForm = matched;
+    } else if (rawDosage && rawDosage.toLowerCase() === curDosage.toLowerCase()) {
+      out.dosageForm = curDosage;
+    } else {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_DOSAGE_FORM",
+        messageKey: "err.bom.invalidDosageForm",
+        error: `Dosage form "${rawDosage}" tidak valid. Pilihan sah: ${BOM_DOSAGE_FORM_OPTIONS.join(", ")}.`
+      };
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(rawBody, "bpomStatus")) {
+    const rawBpom = String(rawBody.bpomStatus || "").trim();
+    const curBpom = String(ctx.currentBpomStatus || "").trim();
+    const matched = BOM_BPOM_STATUS_OPTIONS.find(
+      (opt) => opt.toLowerCase() === rawBpom.toLowerCase()
+    );
+    if (matched) {
+      out.bpomStatus = matched;
+    } else if (rawBpom && rawBpom.toLowerCase() === curBpom.toLowerCase()) {
+      out.bpomStatus = curBpom;
+    } else {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_BPOM_STATUS",
+        messageKey: "err.bom.invalidBpomStatus",
+        error: `Status BPOM "${rawBpom}" tidak valid. Pilihan sah: ${BOM_BPOM_STATUS_OPTIONS.join(", ")}.`
+      };
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(rawBody, "consumption")) {
+    const cons = String(rawBody.consumption || "").trim().toLowerCase();
+    if (!VALID_BOM_CONSUMPTIONS.has(cons)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_CONSUMPTION",
+        messageKey: "err.bom.invalidConsumption",
+        error: "Consumption control harus salah satu dari: flexible, warning, strict."
+      };
+    }
+    out.consumption = cons;
+  }
+  if (Object.prototype.hasOwnProperty.call(rawBody, "lines")) {
+    if (!Array.isArray(rawBody.lines) || rawBody.lines.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: "EMPTY_LINES",
+        messageKey: "err.bom.emptyLines",
+        error: "BoM harus memiliki minimal 1 baris komponen."
+      };
+    }
+    const parsedLines = [];
+    const seenByComp = /* @__PURE__ */ new Map();
+    for (let i = 0; i < rawBody.lines.length; i += 1) {
+      const rowNum = i + 1;
+      const rawLine = rawBody.lines[i] && typeof rawBody.lines[i] === "object" ? rawBody.lines[i] : {};
+      const componentId = Number(rawLine.componentId);
+      if (!Number.isInteger(componentId) || componentId <= 0) {
+        return {
+          ok: false,
+          status: 400,
+          code: "COMPONENT_NOT_FOUND",
+          messageKey: "err.bom.componentNotFound",
+          error: `Baris ${rowNum}: komponen belum dipilih atau tidak valid.`
+        };
+      }
+      const product = ctx.productsById.get(componentId);
+      if (!product) {
+        return {
+          ok: false,
+          status: 400,
+          code: "COMPONENT_NOT_FOUND",
+          messageKey: "err.bom.componentNotFound",
+          error: `Baris ${rowNum}: produk komponen tidak ditemukan atau tidak dapat diakses perusahaan aktif.`
+        };
+      }
+      if (componentId === ctx.finishedProductId) {
+        return {
+          ok: false,
+          status: 400,
+          code: "SELF_COMPONENT",
+          messageKey: "err.bom.selfComponent",
+          error: `Baris ${rowNum}: produk jadi ${formatBomProdLabel(componentId, ctx.productsById)} tidak boleh menjadi komponennya sendiri.`
+        };
+      }
+      const qtyPerBatch = Number(rawLine.qtyPerBatch);
+      if (!Number.isFinite(qtyPerBatch) || qtyPerBatch <= 0) {
+        return {
+          ok: false,
+          status: 400,
+          code: "INVALID_LINE_QTY",
+          messageKey: "err.bom.lineQtyPositive",
+          error: `Baris ${rowNum} (${formatBomProdLabel(componentId, ctx.productsById)}): jumlah komponen harus lebih besar dari 0.`
+        };
+      }
+      const rawAllow = rawLine.allowancePct === void 0 || rawLine.allowancePct === null || rawLine.allowancePct === "" ? 0 : Number(rawLine.allowancePct);
+      if (!Number.isFinite(rawAllow) || rawAllow < 0 || rawAllow > 100) {
+        return {
+          ok: false,
+          status: 400,
+          code: "INVALID_ALLOWANCE",
+          messageKey: "err.bom.invalidAllowance",
+          error: `Baris ${rowNum} (${formatBomProdLabel(componentId, ctx.productsById)}): allowance harus di antara 0 dan 100%.`
+        };
+      }
+      const supplySource = String(rawLine.supplySource || "factory_stock").trim().toLowerCase();
+      if (!VALID_BOM_SUPPLY_SOURCES.has(supplySource)) {
+        return {
+          ok: false,
+          status: 400,
+          code: "INVALID_SUPPLY_SOURCE",
+          messageKey: "err.bom.invalidSupplySource",
+          error: `Baris ${rowNum}: supply source tidak valid.`
+        };
+      }
+      const providedUom = rawLine.uom !== void 0 && rawLine.uom !== null ? String(rawLine.uom).trim() : "";
+      if (providedUom) {
+        const expectedUom = String(product.uom || "").trim();
+        if (providedUom.toLowerCase() !== expectedUom.toLowerCase()) {
+          return {
+            ok: false,
+            status: 400,
+            code: "UOM_MISMATCH",
+            messageKey: "err.bom.uomMismatch",
+            error: `Baris ${rowNum} (${formatBomProdLabel(componentId, ctx.productsById)}): satuan "${providedUom}" harus sama dengan satuan produk (${expectedUom}). Tidak ada konversi satuan otomatis.`
+          };
+        }
+      }
+      const altRaw = rawLine.alternativeGroup === void 0 || rawLine.alternativeGroup === null ? "" : String(rawLine.alternativeGroup).trim();
+      const alternativeGroup = altRaw.length > 0 ? altRaw : null;
+      const notesRaw = rawLine.notes === void 0 || rawLine.notes === null ? "" : String(rawLine.notes).trim();
+      const notes = notesRaw.length > 0 ? notesRaw : null;
+      const lineIdRaw = Number(rawLine.id);
+      const id = Number.isInteger(lineIdRaw) && lineIdRaw > 0 ? lineIdRaw : null;
+      const list = seenByComp.get(componentId) || [];
+      list.push({ rowNum, altGroup: alternativeGroup });
+      seenByComp.set(componentId, list);
+      parsedLines.push({
+        id,
+        componentId,
+        qtyPerBatch: Number(qtyPerBatch.toFixed(3)),
+        allowancePct: Number(rawAllow.toFixed(2)),
+        supplySource,
+        alternativeGroup,
+        notes,
+        uom: product.uom
+      });
+    }
+    for (const [compId, occurrences] of seenByComp.entries()) {
+      if (occurrences.length <= 1) continue;
+      const groups = new Set(occurrences.map((o) => (o.altGroup || "").toLowerCase()));
+      const hasEmpty = occurrences.some((o) => !o.altGroup);
+      if (hasEmpty || groups.size > 1) {
+        return {
+          ok: false,
+          status: 400,
+          code: "DUPLICATE_COMPONENT",
+          messageKey: "err.bom.duplicateComponent",
+          error: `Komponen ganda ${formatBomProdLabel(compId, ctx.productsById)} hanya diperbolehkan bila seluruh barisnya berada di alternative group yang sama.`
+        };
+      }
+    }
+    out.lines = parsedLines;
+  }
+  return { ok: true, data: out };
+}
+function buildBomEditDiff(before, after, lookups) {
+  const changes = [];
+  const push = (fieldName, oldValue, newValue, summary2) => {
+    changes.push({
+      fieldName,
+      oldValue,
+      newValue,
+      summary: summary2 || `${fieldName}: ${oldValue} -> ${newValue}`
+    });
+  };
+  if (Number(before.batchSize) !== Number(after.batchSize)) {
+    push(
+      "Quantity (Batch Basis)",
+      formatBomQtyNum(Number(before.batchSize)),
+      formatBomQtyNum(Number(after.batchSize))
+    );
+  }
+  if (String(before.bomType || "") !== String(after.bomType || "")) {
+    push("BoM Type", String(before.bomType || "manufacture"), String(after.bomType || "manufacture"));
+  }
+  if ((before.clientId ?? null) !== (after.clientId ?? null)) {
+    const oldPartner = before.clientId ? lookups.partnersById.get(before.clientId)?.name || "Mitra sebelumnya" : "General Formula";
+    const newPartner = after.clientId ? lookups.partnersById.get(after.clientId)?.name || "Mitra baru" : "General Formula";
+    push("Client Owner", oldPartner, newPartner);
+  }
+  if (String(before.dosageForm || "") !== String(after.dosageForm || "")) {
+    push("Dosage Form", String(before.dosageForm || "\u2014"), String(after.dosageForm || "\u2014"));
+  }
+  if (String(before.bpomStatus || "") !== String(after.bpomStatus || "")) {
+    push("BPOM Status", String(before.bpomStatus || "\u2014"), String(after.bpomStatus || "\u2014"));
+  }
+  if (String(before.consumption || "flexible") !== String(after.consumption || "flexible")) {
+    push(
+      "Consumption Control",
+      formatBomConsumptionLabel(before.consumption),
+      formatBomConsumptionLabel(after.consumption)
+    );
+  }
+  const formatLineDesc = (ln) => {
+    const prod = lookups.productsById.get(ln.componentId);
+    const label = formatBomProdLabel(ln.componentId, lookups.productsById);
+    const uom = prod?.uom ? ` ${prod.uom}` : "";
+    const alt = ln.alternativeGroup ? `, alt: ${ln.alternativeGroup}` : "";
+    return `${label}: ${formatBomQtyNum(Number(ln.qtyPerBatch))}${uom} (${formatBomSupplySourceLabel(ln.supplySource)}, allow ${Number(ln.allowancePct || 0).toFixed(2)}%${alt})`;
+  };
+  let linesChanged = false;
+  let orderChanged = false;
+  const beforeById = /* @__PURE__ */ new Map();
+  for (const b of before.lines) {
+    if (typeof b.id === "number" && b.id > 0) beforeById.set(b.id, b);
+  }
+  const matchedBeforeIds = /* @__PURE__ */ new Set();
+  const matchedPairs = [];
+  const beforeIndexById = /* @__PURE__ */ new Map();
+  before.lines.forEach((b, idx) => {
+    if (typeof b.id === "number" && b.id > 0) beforeIndexById.set(b.id, idx);
+  });
+  const unmatchedAfterIndices = [];
+  after.lines.forEach((a, afterIdx) => {
+    if (typeof a.id === "number" && a.id > 0 && beforeById.has(a.id) && !matchedBeforeIds.has(a.id)) {
+      const b = beforeById.get(a.id);
+      matchedBeforeIds.add(a.id);
+      matchedPairs.push({
+        beforeLine: b,
+        afterLine: a,
+        beforeIdx: beforeIndexById.get(a.id) ?? 0,
+        afterIdx
+      });
+    } else {
+      unmatchedAfterIndices.push(afterIdx);
+    }
+  });
+  const unmatchedBeforeIndices = [];
+  before.lines.forEach((b, idx) => {
+    const bid = typeof b.id === "number" && b.id > 0 ? b.id : -1;
+    if (bid < 0 || !matchedBeforeIds.has(bid)) {
+      unmatchedBeforeIndices.push(idx);
+    }
+  });
+  const stillUnmatchedAfter = [];
+  const usedBeforeUnmatched = /* @__PURE__ */ new Set();
+  for (const aIdx of unmatchedAfterIndices) {
+    const a = after.lines[aIdx];
+    const matchBIdx = unmatchedBeforeIndices.find(
+      (bIdx) => !usedBeforeUnmatched.has(bIdx) && before.lines[bIdx].componentId === a.componentId
+    );
+    if (matchBIdx !== void 0) {
+      usedBeforeUnmatched.add(matchBIdx);
+      matchedPairs.push({
+        beforeLine: before.lines[matchBIdx],
+        afterLine: a,
+        beforeIdx: matchBIdx,
+        afterIdx: aIdx
+      });
+    } else {
+      stillUnmatchedAfter.push(aIdx);
+    }
+  }
+  const stillUnmatchedBefore = unmatchedBeforeIndices.filter((bIdx) => !usedBeforeUnmatched.has(bIdx));
+  for (const bIdx of stillUnmatchedBefore) {
+    linesChanged = true;
+    const b = before.lines[bIdx];
+    const desc13 = formatLineDesc(b);
+    push("Component -", desc13, "\u2014", `Hapus komponen ${desc13}`);
+  }
+  for (const aIdx of stillUnmatchedAfter) {
+    linesChanged = true;
+    const a = after.lines[aIdx];
+    const desc13 = formatLineDesc(a);
+    push("Component +", "\u2014", desc13, `Tambah komponen ${desc13}`);
+  }
+  for (const pair of matchedPairs) {
+    const b = pair.beforeLine;
+    const a = pair.afterLine;
+    const oldParts = [];
+    const newParts = [];
+    const prod = lookups.productsById.get(a.componentId);
+    const compLabel = formatBomProdLabel(a.componentId, lookups.productsById);
+    const uom = prod?.uom ? ` ${prod.uom}` : "";
+    if (b.componentId !== a.componentId) {
+      oldParts.push(formatBomProdLabel(b.componentId, lookups.productsById));
+      newParts.push(compLabel);
+    }
+    if (Number(b.qtyPerBatch) !== Number(a.qtyPerBatch)) {
+      oldParts.push(`qty ${formatBomQtyNum(Number(b.qtyPerBatch))}${uom}`);
+      newParts.push(`qty ${formatBomQtyNum(Number(a.qtyPerBatch))}${uom}`);
+    }
+    if (Number(b.allowancePct || 0) !== Number(a.allowancePct || 0)) {
+      oldParts.push(`allow ${Number(b.allowancePct || 0).toFixed(2)}%`);
+      newParts.push(`allow ${Number(a.allowancePct || 0).toFixed(2)}%`);
+    }
+    if (String(b.supplySource || "factory_stock") !== String(a.supplySource || "factory_stock")) {
+      oldParts.push(formatBomSupplySourceLabel(b.supplySource));
+      newParts.push(formatBomSupplySourceLabel(a.supplySource));
+    }
+    if ((b.alternativeGroup || null) !== (a.alternativeGroup || null)) {
+      oldParts.push(`alt ${b.alternativeGroup || "\u2014"}`);
+      newParts.push(`alt ${a.alternativeGroup || "\u2014"}`);
+    }
+    if ((b.notes || null) !== (a.notes || null)) {
+      oldParts.push(`catatan "${b.notes || "\u2014"}"`);
+      newParts.push(`catatan "${a.notes || "\u2014"}"`);
+    }
+    if (oldParts.length > 0) {
+      linesChanged = true;
+      push(
+        "Component ~",
+        `${compLabel}: ${oldParts.join(", ")}`,
+        `${compLabel}: ${newParts.join(", ")}`,
+        `Ubah ${compLabel}: ${oldParts.join(", ")} -> ${newParts.join(", ")}`
+      );
+    }
+  }
+  if (matchedPairs.length > 1) {
+    const byBefore = [...matchedPairs].sort((x, y) => x.beforeIdx - y.beforeIdx);
+    const byAfter = [...matchedPairs].sort((x, y) => x.afterIdx - y.afterIdx);
+    const moved = byBefore.some((pair, i) => byAfter[i] !== pair);
+    if (moved) {
+      orderChanged = true;
+      linesChanged = true;
+      const oldOrder = byBefore.map((p, i) => `${i + 1}. ${formatBomProdLabel(p.beforeLine.componentId, lookups.productsById)}`).join(" | ");
+      const newOrder = byAfter.map((p, i) => `${i + 1}. ${formatBomProdLabel(p.afterLine.componentId, lookups.productsById)}`).join(" | ");
+      push("Component Order", oldOrder, newOrder, `Urutan komponen diubah`);
+    }
+  }
+  const summary = changes.length === 0 ? "Tidak ada perubahan" : changes.map((c) => c.summary).join("; ").slice(0, 480);
+  return { changes, summary, linesChanged, orderChanged };
+}
 function formatBomExportCsv(rows) {
   const linesOut = [BOM_TEMPLATE_HEADERS.map(csvEscapeCell).join(",")];
   for (const bom of rows) {
@@ -34798,6 +35231,240 @@ function registerPaginatedListRoutes(app) {
       } catch (error) {
         console.error("Duplicate bom error:", error);
         return res.status(500).json({ error: "Gagal menduplikasi BoM." });
+      }
+    })
+  );
+  app.patch(
+    "/api/boms/:id",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "create_mo"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ code: "INVALID_BOM_ID", error: "ID BoM tidak valid." });
+        }
+        const scope = getRequestScope2(req);
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const actorUserId = req.dbUser?.id ?? scope.workspaceUserId;
+        const actorDisplayName = req.dbUser?.displayName || req.dbUser?.email || `User #${actorUserId}`;
+        const txResult = await db.transaction(async (tx) => {
+          const [source] = await tx.select().from(boms).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(boms.id, bomId),
+              (0, import_drizzle_orm16.eq)(boms.userId, scope.workspaceUserId),
+              (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(boms.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(boms.isShared, true))
+            )
+          ).limit(1);
+          if (!source) {
+            return { ok: false, status: 404, code: "BOM_NOT_FOUND", error: "BoM tidak ditemukan." };
+          }
+          const existingLines = await tx.select().from(bomLines).where((0, import_drizzle_orm16.eq)(bomLines.bomId, source.id)).orderBy((0, import_drizzle_orm16.asc)(bomLines.id));
+          const rawIncomingLines = Array.isArray(body.lines) ? body.lines : [];
+          const neededProductIds = /* @__PURE__ */ new Set([source.productId]);
+          for (const el of existingLines) neededProductIds.add(el.componentId);
+          for (const item of rawIncomingLines) {
+            const cid = Number(item?.componentId);
+            if (Number.isInteger(cid) && cid > 0) neededProductIds.add(cid);
+          }
+          const productRows = await tx.select({
+            id: products.id,
+            sku: products.sku,
+            name: products.name,
+            uom: products.uom
+          }).from(products).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(products.userId, scope.workspaceUserId),
+              (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(products.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(products.isShared, true)),
+              (0, import_drizzle_orm16.inArray)(products.id, Array.from(neededProductIds))
+            )
+          );
+          const productsById = new Map(
+            productRows.map((p) => [p.id, { id: p.id, sku: p.sku, name: p.name, uom: p.uom }])
+          );
+          const validation = validateBomEditPayload(
+            {
+              finishedProductId: source.productId,
+              currentVersionStatus: source.versionStatus,
+              currentBomType: source.bomType,
+              currentDosageForm: source.dosageForm,
+              currentBpomStatus: source.bpomStatus,
+              productsById
+            },
+            body
+          );
+          if (!validation.ok) {
+            return {
+              ok: false,
+              status: validation.status,
+              code: validation.code,
+              messageKey: validation.messageKey,
+              error: validation.error
+            };
+          }
+          const v = validation.data;
+          const nextClientId = v.clientId !== void 0 ? v.clientId : source.clientId ?? null;
+          const neededPartnerIds = /* @__PURE__ */ new Set();
+          if (source.clientId) neededPartnerIds.add(source.clientId);
+          if (nextClientId) neededPartnerIds.add(nextClientId);
+          const partnersById = /* @__PURE__ */ new Map();
+          if (neededPartnerIds.size > 0) {
+            const partnerRows = await tx.select({ id: partners.id, name: partners.name }).from(partners).where(
+              (0, import_drizzle_orm16.and)(
+                (0, import_drizzle_orm16.eq)(partners.userId, scope.workspaceUserId),
+                (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.inArray)(partners.companyId, scope.scopeCompanyIds), (0, import_drizzle_orm16.eq)(partners.isShared, true)),
+                (0, import_drizzle_orm16.inArray)(partners.id, Array.from(neededPartnerIds))
+              )
+            );
+            for (const p of partnerRows) partnersById.set(p.id, { id: p.id, name: p.name });
+            if (v.clientId !== void 0 && v.clientId !== null && !partnersById.has(v.clientId)) {
+              return {
+                ok: false,
+                status: 400,
+                code: "INVALID_CLIENT_ID",
+                messageKey: "err.bom.invalidClient",
+                error: "Client owner tidak ditemukan atau tidak dapat diakses perusahaan aktif."
+              };
+            }
+          }
+          const beforeSnap = {
+            batchSize: Number(source.batchSize),
+            bomType: String(source.bomType || "manufacture"),
+            clientId: source.clientId ?? null,
+            dosageForm: String(source.dosageForm || ""),
+            bpomStatus: String(source.bpomStatus || ""),
+            consumption: String(source.consumption || "flexible"),
+            lines: existingLines.map((l) => ({
+              id: l.id,
+              componentId: l.componentId,
+              qtyPerBatch: Number(l.qtyPerBatch),
+              allowancePct: Number(l.allowancePct || 0),
+              supplySource: String(l.supplySource || "factory_stock"),
+              alternativeGroup: l.alternativeGroup ?? null,
+              notes: l.notes ?? null
+            }))
+          };
+          const afterSnap = {
+            batchSize: v.batchSize !== void 0 ? v.batchSize : beforeSnap.batchSize,
+            bomType: v.bomType !== void 0 ? v.bomType : beforeSnap.bomType,
+            clientId: nextClientId,
+            dosageForm: v.dosageForm !== void 0 ? v.dosageForm : beforeSnap.dosageForm,
+            bpomStatus: v.bpomStatus !== void 0 ? v.bpomStatus : beforeSnap.bpomStatus,
+            consumption: v.consumption !== void 0 ? v.consumption : beforeSnap.consumption,
+            lines: v.lines !== void 0 ? v.lines : beforeSnap.lines
+          };
+          const diff = buildBomEditDiff(beforeSnap, afterSnap, { productsById, partnersById });
+          const draftMoRows = await tx.select({ count: import_drizzle_orm16.sql`count(*)::int` }).from(manufacturingOrders).where(
+            (0, import_drizzle_orm16.and)(
+              (0, import_drizzle_orm16.eq)(manufacturingOrders.userId, scope.workspaceUserId),
+              (0, import_drizzle_orm16.eq)(manufacturingOrders.bomId, source.id),
+              (0, import_drizzle_orm16.or)((0, import_drizzle_orm16.eq)(manufacturingOrders.stage, "draft"), (0, import_drizzle_orm16.eq)(manufacturingOrders.state, "draft"))
+            )
+          );
+          const draftMoCount = Number(draftMoRows[0]?.count ?? 0);
+          if (diff.changes.length > 0) {
+            await tx.update(boms).set({
+              batchSize: afterSnap.batchSize.toFixed(2),
+              bomType: afterSnap.bomType,
+              clientId: afterSnap.clientId,
+              dosageForm: afterSnap.dosageForm,
+              bpomStatus: afterSnap.bpomStatus,
+              consumption: afterSnap.consumption
+            }).where((0, import_drizzle_orm16.eq)(boms.id, source.id));
+            if (v.lines !== void 0 && diff.linesChanged) {
+              await tx.delete(bomLines).where((0, import_drizzle_orm16.eq)(bomLines.bomId, source.id));
+              await tx.insert(bomLines).values(
+                v.lines.map((ln) => ({
+                  userId: source.userId,
+                  companyId: source.companyId ?? req.activeCompanyId ?? null,
+                  bomId: source.id,
+                  componentId: ln.componentId,
+                  qtyPerBatch: ln.qtyPerBatch.toFixed(3),
+                  allowancePct: ln.allowancePct.toFixed(2),
+                  supplySource: ln.supplySource,
+                  alternativeGroup: ln.alternativeGroup,
+                  notes: ln.notes
+                }))
+              );
+            }
+            const logCompanyId = source.companyId ?? req.activeCompanyId ?? null;
+            if (diff.changes.length > 0 && logCompanyId !== null) {
+              await tx.insert(bomChangeLog).values(
+                diff.changes.map((ch) => ({
+                  userId: source.userId,
+                  companyId: logCompanyId,
+                  bomId: source.id,
+                  changedByUserId: actorUserId,
+                  changedByName: actorDisplayName,
+                  fieldName: ch.fieldName,
+                  oldValue: ch.oldValue,
+                  newValue: ch.newValue,
+                  summary: ch.summary
+                }))
+              );
+            }
+            await writeAuditLog(tx, {
+              companyId: req.activeCompanyId ?? source.companyId ?? null,
+              userId: actorUserId,
+              action: "update_bom",
+              entityType: "bom",
+              entityId: source.id,
+              summary: `Edit BoM ${source.code} (${diff.changes.length} perubahan): ${diff.summary}`,
+              beforeJson: JSON.stringify({
+                batchSize: beforeSnap.batchSize,
+                bomType: beforeSnap.bomType,
+                clientName: beforeSnap.clientId ? partnersById.get(beforeSnap.clientId)?.name || "Mitra" : "General Formula",
+                dosageForm: beforeSnap.dosageForm,
+                bpomStatus: beforeSnap.bpomStatus,
+                consumption: beforeSnap.consumption,
+                lines: beforeSnap.lines.map((l) => ({
+                  component: formatBomProdLabel(l.componentId, productsById),
+                  qtyPerBatch: l.qtyPerBatch,
+                  allowancePct: l.allowancePct,
+                  supplySource: l.supplySource,
+                  alternativeGroup: l.alternativeGroup
+                }))
+              }),
+              afterJson: JSON.stringify({
+                changes: diff.changes,
+                draftMoCount,
+                batchSize: afterSnap.batchSize,
+                bomType: afterSnap.bomType,
+                clientName: afterSnap.clientId ? partnersById.get(afterSnap.clientId)?.name || "Mitra" : "General Formula",
+                dosageForm: afterSnap.dosageForm,
+                bpomStatus: afterSnap.bpomStatus,
+                consumption: afterSnap.consumption,
+                lines: afterSnap.lines.map((l) => ({
+                  component: formatBomProdLabel(l.componentId, productsById),
+                  qtyPerBatch: l.qtyPerBatch,
+                  allowancePct: l.allowancePct,
+                  supplySource: l.supplySource,
+                  alternativeGroup: l.alternativeGroup
+                }))
+              })
+            });
+          }
+          return {
+            ok: true,
+            id: source.id,
+            code: source.code,
+            changeCount: diff.changes.length,
+            changes: diff.changes,
+            draftMoCount
+          };
+        });
+        if (!txResult.ok) {
+          return res.status(txResult.status).json({
+            code: txResult.code,
+            messageKey: "messageKey" in txResult ? txResult.messageKey : void 0,
+            error: txResult.error
+          });
+        }
+        return res.json(txResult);
+      } catch (error) {
+        console.error("Update bom error:", error);
+        return res.status(500).json({ error: "Gagal menyimpan perubahan BoM." });
       }
     })
   );
